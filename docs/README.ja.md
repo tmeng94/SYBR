@@ -37,9 +37,10 @@
 - **マルチデバイス分離（プロファイル別 Bluetooth アドレス）：**
   - リモコンプロファイルごとに固有の Bluetooth アドレスが本体側に保存されます。
   - リビングのテレビから寝室のストリーミング端末へプロファイルを切り替えるとアドレスも切り替わるため、別の端末が勝手に自動接続して操作を奪う問題を防げます。
-- **プライバシーに配慮したプロファイル共有：**
+- **プライバシーに配慮したプロファイル共有＆コミュニティライブラリ：**
   - 保存される JSON ファイル（`/sybr/remotes/*.json`）には **デバイスアドレスもペアリング鍵も一切保存されません**。
   - `.json` ファイルを他のユーザーに共有しても、受け取った側の Cardputer-Adv で新しい固有のプライベートアドレスが自動生成されます。
+  - **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)** から作成済みリモコンをダウンロードしたり、自分のリモコン設定をコミュニティに提供できます！
 - **microSD カード ⇔ 内蔵 Flash 間のプロファイル移動：**
   - **microSD（`[SD]`）** と **内蔵 Flash（`[FL]`）** の両方に保存されたプロファイルを一覧でまとめて表示。
   - プロファイル一覧で **`m`** を押す（または **`Tab`** アクションメニューから **Move to Flash / Move to microSD** を選ぶ）だけで、ペアリング情報を維持したまま保存先を移動可能。
@@ -148,8 +149,10 @@ pio device monitor -b 115200
 | :---: | :---: |
 | <img src="../assets/screenshots/emulate-3-menu-1.png" alt="アクションメニュー - キー再割り当て・名前変更・並び替え" width="250" /> | <img src="../assets/screenshots/emulate-4-menu-2.png" alt="アクションメニュー - ペアリング解除・MAC 更新・Flash 移動" width="250" /> |
 
-### 6. プロファイルの安全な共有
-保存されたすべてのリモコン設定は `/sybr/remotes/<name>.json` に保存されます。これらの JSON ファイルにはボタン構成のみが記録され、**本体アドレスやペアリング鍵は含まれません**。友人やコミュニティと `.json` をそのまま共有しても、各 Cardputer-Adv が自動的に専用の Bluetooth アドレスを生成します。
+### 6. コミュニティプロファイルのダウンロード・提供＆安全な共有
+- **作成済みプロファイルをダウンロード：** **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)** でコミュニティ作成済みのリモコン `.json`（Amazon Fire TV、onn. Android TV、TiVo Stream 4K、LEONET Life Stick 等）を入手できます。ダウンロードした `.json` を microSD カードの `/sybr/remotes/` にコピーするだけで、実機リモコンが手元になくてもすぐモード 2 で使えます。
+- **自分のリモコンをコミュニティへ提供（Contribute）：** まだ登録されていないリモコンを学習したり、不足していたボタンを追加した場合は、ぜひ **[SYBR-Profiles コントリビュートガイド](https://github.com/tmeng94/SYBR-Profiles/blob/main/CONTRIBUTING.md)** に沿って Pull Request をお送りください（ブラウザから直接アップロードでき、プログラミング知識は不要です）。
+- **プライバシー保護：** 保存される JSON ファイルにはボタン構成のみが記録され、**本体アドレスやペアリング鍵は一切含まれない**ため安心して共有できます。使用する各 Cardputer-Adv で自動的に固有の Bluetooth アドレスが生成されます。
 
 ---
 

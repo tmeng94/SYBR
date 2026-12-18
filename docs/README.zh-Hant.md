@@ -37,9 +37,10 @@
 - **多裝置隔離（每份設定檔獨立藍牙身分）：**
   - 每份遙控器設定檔都會在本機儲存一組專屬的藍牙位址。
   - 從「客廳電視」切換至「臥室電視棒」時，Cardputer-Adv 的藍牙身分會同步切換，原本的電視盒不會在背景誤連搶佔連線。
-- **分享設定檔不洩漏隱私：**
+- **分享設定檔不洩漏隱私（歡迎至社群倉庫下載與投稿）：**
   - 匯出的 `/sybr/remotes/*.json` 設定檔**完全不包含裝置位址或配對金鑰**。
   - 當您將 `.json` 設定檔分享給其他使用者時，對方的 Cardputer-Adv 會自動產生屬於自己的全新私有藍牙位址並獨立配對。
+  - 歡迎前往 **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)** 下載現成遙控器設定檔，或分享您錄製的新遙控器！
 - **在 microSD 卡與內建 Flash 之間自由搬移設定檔：**
   - 單一清單同時顯示 **microSD 卡（`[SD]`）** 與 **內建 Flash（`[FL]`）** 中的所有設定檔。
   - 在設定檔清單按下 **`m`**（或於 **`Tab`** 操作選單點選 **Move to Flash / Move to microSD**），即可安全搬移設定檔並保留原本的配對紀錄。
@@ -148,8 +149,10 @@ pio device monitor -b 115200
 | :---: | :---: |
 | <img src="../assets/screenshots/emulate-3-menu-1.png" alt="操作選單 - 重新對應、改名與排序" width="250" /> | <img src="../assets/screenshots/emulate-4-menu-2.png" alt="操作選單 - 解除配對、更換 MAC 與搬移" width="250" /> |
 
-### 6. 安全分享遙控器設定檔
-所有已儲存的遙控器都存放在 `/sybr/remotes/<name>.json`。這些 JSON 檔案僅記錄按鍵設定 —— **不含任何裝置位址或配對金鑰**。您可以安心將 `.json` 檔案分享給朋友，每台 Cardputer-Adv 都會自動產生各自的私有藍牙位址。
+### 6. 下載社群設定檔、安全分享與貢獻遙控器
+- **下載現成遙控器設定檔：** 前往社群倉庫 **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)** 瀏覽並下載已錄製好的 `.json` 檔案（涵蓋 Amazon Fire TV、onn. Android TV、TiVo Stream 4K、LEONET Life Stick 等）。只需將 `.json` 複製到 microSD 卡的 `/sybr/remotes/` 目錄，即可直接在模式 2 使用，不需手邊有實體遙控器！
+- **貢獻您的遙控器設定檔：** 擷取到尚未收錄的新遙控器，或為現有遙控器補齊按鍵了嗎？歡迎參閱 **[SYBR-Profiles 貢獻指南](https://github.com/tmeng94/SYBR-Profiles/blob/main/CONTRIBUTING.md)** 提交 Pull Request（支援直接在瀏覽器上傳檔案，無須撰寫程式）。
+- **隱私安全保證：** 所有 `.json` 檔案僅記錄按鍵設定 —— **不含任何裝置位址或配對金鑰**，可安心公開分享；每台 Cardputer-Adv 都會自動建立各自專屬的私有藍牙身分。
 
 ---
 

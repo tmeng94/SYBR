@@ -37,9 +37,10 @@ Learn buttons directly from your real Bluetooth TV or streaming remotes (Android
 - **Multi-Device Isolation (Separate Identity per Remote):**
   - Each saved remote profile uses its own dedicated Bluetooth address stored locally on your Cardputer-Adv.
   - Switching from *Living Room TV* to *Bedroom Stick* switches the active remote identity too — so your other TV box won't hijack the connection.
-- **Privacy-Safe Profile Sharing:**
+- **Privacy-Safe Profile Sharing & Community Library:**
   - Saved remote files (`/sybr/remotes/*.json`) store **zero device addresses and zero pairing keys**.
   - When you share a `.json` profile with a friend, their Cardputer-Adv automatically creates its own fresh Bluetooth identity and pairs independently.
+  - Download ready-to-use remote profiles and contribute your own in **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)**!
 - **Move Profiles Between microSD & Built-in Flash:**
   - View profiles saved on **both microSD (`[SD]`) and built-in Flash (`[FL]`)** in one unified list.
   - Press **`m`** on the Profile List (or use **Move to Flash / Move to microSD** inside the **`Tab`** Actions menu) to move any profile between SD card and built-in Flash while keeping its pairing intact.
@@ -152,8 +153,10 @@ Forgot a button when first cloning your remote? You can add new buttons anytime 
 | :---: | :---: |
 | <img src="assets/screenshots/emulate-3-menu-1.png" alt="Actions Menu - Remap, Rename, Reorder, Sort" width="250" /> | <img src="assets/screenshots/emulate-4-menu-2.png" alt="Actions Menu - Unpair, New MAC, Move to Flash, Help" width="250" /> |
 
-### 6. Sharing Remote Profiles Safely
-All saved remotes live in `/sybr/remotes/<name>.json`. These JSON files contain only remote button layouts — **no device addresses and no pairing keys**. You can share `.json` files freely with friends; each Cardputer-Adv creates its own private Bluetooth address automatically.
+### 6. Download Ready-Made Profiles, Share & Contribute
+- **Download Ready-to-Use Remotes:** Visit **[SYBR-Profiles](https://github.com/tmeng94/SYBR-Profiles)** to browse community-captured remote `.json` files (Amazon Fire TV, onn. Android TV, TiVo Stream 4K, LEONET Life Stick, and more). Simply copy any `.json` file to `/sybr/remotes/` on your microSD card and start using it right away in Mode 2 — no physical remote needed!
+- **Contribute Your Own Remotes:** Captured a remote that isn't listed yet, or added extra buttons to an existing one? Share it with the community by following the **[SYBR-Profiles Contributing Guide](https://github.com/tmeng94/SYBR-Profiles/blob/main/CONTRIBUTING.md)** (you can upload directly in your browser — no coding required).
+- **Privacy Guarantee:** Every saved `.json` file stores only button layouts — **zero device addresses and zero pairing keys** — so sharing is always safe, and each Cardputer-Adv automatically creates its own private Bluetooth identity.
 
 ---
 
