@@ -1,0 +1,1347 @@
+#include "ble_emulate.h"
+
+#include <algorithm>
+#include <cstring>
+#include <set>
+
+namespace {
+class EmulateServerCallbacks : public NimBLEServerCallbacks {
+  public:
+    explicit EmulateServerCallbacks(EmulateController* owner) : m_owner(owner) {}
+
+    void onConnect(NimBLEServer* /*pServer*/, NimBLEConnInfo& connInfo) override {
+        if (m_owner) {
+            m_owner->onServerConnect(connInfo);
+        }
+        Serial.printf("[EMU +0ms] Connected: peer=%s id=%s handle=%u bonded=%s encrypted=%s\n",
+                      connInfo.getAddress().toString().c_str(),
+                      connInfo.getIdAddress().toString().c_str(),
+                      connInfo.getConnHandle(),
+                      connInfo.isBonded() ? "yes" : "no",
+                      connInfo.isEncrypted() ? "yes" : "no");
+    }
+
+    void onDisconnect(NimBLEServer* /*pServer*/, NimBLEConnInfo& connInfo, int reason) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] Disconnected: peer=%s reason=%d (0x%02X)\n",
+                      dt,
+                      connInfo.getAddress().toString().c_str(),
+                      reason,
+                      reason);
+        if (m_owner) {
+            m_owner->onServerDisconnect(connInfo, reason);
+        }
+    }
+
+    void onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] MTU updated to %u (handle=%u)\n", dt, MTU, connInfo.getConnHandle());
+    }
+
+    uint32_t onPassKeyDisplay() override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] SMP onPassKeyDisplay()\n", dt);
+        return 0;
+    }
+
+    void onPassKeyEntry(NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] SMP onPassKeyEntry(handle=%u)\n", dt, connInfo.getConnHandle());
+        NimBLEDevice::injectPassKey(connInfo, 0);
+    }
+
+    void onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t pin) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] SMP onConfirmPassKey(pin=%06lu) -> auto-accept\n",
+                      dt,
+                      static_cast<unsigned long>(pin));
+        NimBLEDevice::injectConfirmPasskey(connInfo, true);
+    }
+
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] Auth complete: encrypted=%s bonded=%s auth=%s keySize=%u\n",
+                      dt,
+                      connInfo.isEncrypted() ? "yes" : "no",
+                      connInfo.isBonded() ? "yes" : "no",
+                      connInfo.isAuthenticated() ? "yes" : "no",
+                      connInfo.getSecKeySize());
+        if (m_owner) {
+            m_owner->onServerAuthComplete(connInfo);
+        }
+    }
+
+    void onIdentity(NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] Peer identity resolved: %s\n",
+                      dt,
+                      connInfo.getIdAddress().toString().c_str());
+        if (m_owner) {
+            m_owner->onServerAuthComplete(connInfo);
+        }
+    }
+
+    void onConnParamsUpdate(NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] Conn params: itvl=%.2fms latency=%u timeout=%ums\n",
+                      dt,
+                      connInfo.getConnInterval() * 1.25f,
+                      connInfo.getConnLatency(),
+                      connInfo.getConnTimeout() * 10);
+    }
+
+    void onPhyUpdate(NimBLEConnInfo& /*connInfo*/, uint8_t txPhy, uint8_t rxPhy) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        Serial.printf("[EMU +%lums] PHY updated: tx=%u rx=%u\n", dt, txPhy, rxPhy);
+    }
+
+  private:
+    EmulateController* m_owner;
+};
+
+class HidCharDebugCallbacks : public NimBLECharacteristicCallbacks {
+  public:
+    explicit HidCharDebugCallbacks(EmulateController* owner) : m_owner(owner) {}
+
+    void onRead(NimBLECharacteristic* pChr, NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        const NimBLEAttValue v = pChr->getValue();
+        String refStr          = formatReportRef(pChr);
+        Serial.printf("[EMU +%lums] GATT READ uuid=%s%s handle=0x%04X enc=%d bond=%d len=%u\n",
+                      dt,
+                      pChr->getUUID().toString().c_str(),
+                      refStr.c_str(),
+                      pChr->getHandle(),
+                      connInfo.isEncrypted() ? 1 : 0,
+                      connInfo.isBonded() ? 1 : 0,
+                      static_cast<unsigned>(v.size()));
+    }
+
+    void onWrite(NimBLECharacteristic* pChr, NimBLEConnInfo& connInfo) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        const NimBLEAttValue v = pChr->getValue();
+        String refStr          = formatReportRef(pChr);
+        Serial.printf("[EMU +%lums] GATT WRITE uuid=%s%s handle=0x%04X enc=%d val=%s\n",
+                      dt,
+                      pChr->getUUID().toString().c_str(),
+                      refStr.c_str(),
+                      pChr->getHandle(),
+                      connInfo.isEncrypted() ? 1 : 0,
+                      bytesToHexSpaced(v.data(), v.size()).c_str());
+    }
+
+    void onSubscribe(NimBLECharacteristic* pChr, NimBLEConnInfo& connInfo, uint16_t subValue) override {
+        const unsigned long dt = m_owner ? m_owner->elapsedSinceConnectMs() : 0;
+        String refStr          = formatReportRef(pChr);
+        Serial.printf("[EMU +%lums] GATT SUB uuid=%s%s handle=0x%04X sub=%u enc=%d bond=%d\n",
+                      dt,
+                      pChr->getUUID().toString().c_str(),
+                      refStr.c_str(),
+                      pChr->getHandle(),
+                      subValue,
+                      connInfo.isEncrypted() ? 1 : 0,
+                      connInfo.isBonded() ? 1 : 0);
+    }
+
+  private:
+    static String formatReportRef(NimBLECharacteristic* pChr) {
+        NimBLEDescriptor* ref = pChr->getDescriptorByUUID(NimBLEUUID(static_cast<uint16_t>(0x2908)));
+        if (!ref) {
+            return "";
+        }
+        const NimBLEAttValue rv = ref->getValue();
+        if (rv.size() >= 2) {
+            char buf[24];
+            snprintf(buf, sizeof(buf), "(id=0x%02X,t=%u)", rv[0], rv[1]);
+            return String(buf);
+        }
+        return "";
+    }
+
+    EmulateController* m_owner;
+};
+}  // namespace
+
+String EmulateController::currentProfileKey() const {
+    if (m_profile.isBuiltinFallback || m_loadedFileStem.isEmpty()) {
+        return "__std_fallback__";
+    }
+    return m_loadedFileStem;
+}
+
+void EmulateController::onServerConnect(NimBLEConnInfo& connInfo) {
+    m_connected         = true;
+    m_connHandle        = connInfo.getConnHandle();
+    m_bonded            = connInfo.isBonded();
+    m_encrypted         = connInfo.isEncrypted();
+    m_connectMs         = millis();
+    m_secReqCount       = 0;
+    m_connParamsUpdated = false;
+    m_activePeerIdAddr  = *connInfo.getIdAddress().getBase();
+    m_hasPeerAddr       = true;
+    if (m_bonded) {
+        m_profileBonded = true;
+        m_bondJustSaved = true;
+    }
+}
+
+void EmulateController::onServerDisconnect(NimBLEConnInfo& /*connInfo*/, int /*reason*/) {
+    m_connected    = false;
+    m_encrypted    = false;
+    m_bonded       = NimBLEDevice::getNumBonds() > 0;
+    m_connHandle   = BLE_HS_CONN_HANDLE_NONE;
+    m_activeBtnIdx = -1;
+}
+
+void EmulateController::onServerAuthComplete(NimBLEConnInfo& connInfo) {
+    m_encrypted = connInfo.isEncrypted();
+    if (connInfo.isBonded()) {
+        m_bonded           = true;
+        m_profileBonded    = true;
+        m_activePeerIdAddr = *connInfo.getIdAddress().getBase();
+        m_hasPeerAddr      = true;
+        m_bondJustSaved    = true;
+    }
+}
+
+int EmulateController::getBatteryPercent() const {
+    const int32_t lvl = M5Cardputer.Power.getBatteryLevel();
+    if (lvl < 0) return 100;
+    if (lvl > 100) return 100;
+    return static_cast<int>(lvl);
+}
+
+void EmulateController::start(UiManager& ui, StorageManager& storage) {
+    Serial.println("[EMU] Entering Emulate Mode");
+    m_state         = State::SELECT_PROFILE;
+    m_sortMode      = storage.getRemoteSortMode();
+    m_profileSelIdx = 0;
+    refreshProfileList(storage);
+    ui.resetInputEdgeState();
+    renderProfileList(ui, storage);
+}
+
+void EmulateController::stop() {
+    stopHidServer();
+}
+
+void EmulateController::refreshProfileList(StorageManager& storage) {
+    m_profiles = storage.listRemoteSummaries(m_sortMode);
+    if (m_profileSelIdx > static_cast<int>(m_profiles.size())) {
+        m_profileSelIdx = 0;
+    }
+}
+
+void EmulateController::renderProfileList(UiManager& ui, StorageManager& storage) {
+    const String sortTag = (m_sortMode == RemoteSortMode::ALPHABETICAL) ? "A-Z" : "New";
+    const String badge   = sortTag + " [" + storage.backendTag() + "] " + String(getBatteryPercent()) + "%";
+    ui.beginFrame("Emulate: Select Profile", badge, UiManager::kAccentBlue);
+
+    std::vector<ListItem> items;
+    ListItem fallback;
+    fallback.label      = "Standard HID Fallback";
+    fallback.tag        = "Built-in";
+    fallback.labelColor = UiManager::kTextCyan;
+    fallback.tagColor   = UiManager::kTextGreen;
+    items.push_back(fallback);
+
+    for (const auto& sum : m_profiles) {
+        ListItem item;
+        item.label      = sum.profileName;
+        item.tag        = String(sum.buttonCount) + "btn [" + storage.backendTag() + "]";
+        item.labelColor = UiManager::kTextWhite;
+        item.tagColor   = UiManager::kTextMuted;
+        items.push_back(item);
+    }
+
+    ui.drawList(items, m_profileSelIdx, 21, 6);
+    ui.drawHintBar("Ent:Run s:Sort Tab:Edit Esc:Menu");
+    ui.present();
+}
+
+bool EmulateController::startHidServer(UiManager& ui, StorageManager& storage) {
+    stopHidServer();
+
+    const String profKey = currentProfileKey();
+    m_activeMac          = storage.getOrCreateProfileMac(profKey);
+
+    ui.drawMessage("Starting HID...",
+                   m_profile.profileName,
+                   "MAC: " + StorageManager::formatMac(m_activeMac),
+                   "Initializing NimBLE Server...",
+                   "",
+                   UiManager::kAccentBlue);
+
+    const std::string bleName =
+        m_profile.deviceName.isEmpty() ? std::string("SYBR HID") : std::string(m_profile.deviceName.c_str());
+
+    NimBLEDevice::init(bleName);
+
+    // Apply this profile's local Static Random BLE MAC address
+    NimBLEAddress rndAddr(m_activeMac.data(), BLE_ADDR_RANDOM);
+    const bool    addrOk = NimBLEDevice::setOwnAddr(rndAddr);
+    const bool    typeOk = NimBLEDevice::setOwnAddrType(BLE_OWN_ADDR_RANDOM);
+
+    NimBLEDevice::setSecurityAuth(true, false, true);  // Bond=true, MITM=false, SC=true
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+    NimBLEDevice::setSecurityInitKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+    NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+    NimBLEDevice::setMTU(255);
+
+    uint8_t pVal[6] = {0};
+    uint8_t pType   = 0;
+    m_hasPeerAddr   = false;
+    m_profileBonded = false;
+    if (storage.getProfileBondedPeer(profKey, pVal, pType)) {
+        ble_addr_t raw{};
+        memcpy(raw.val, pVal, 6);
+        raw.type           = pType;
+        m_activePeerIdAddr = raw;
+        m_hasPeerAddr      = true;
+        m_profileBonded    = NimBLEDevice::isBonded(NimBLEAddress(raw));
+    }
+
+    Serial.printf("[EMU] NimBLE init: name='%s' setAddr=%d setType=%d activeMac=%s profileBonded=%d totalBonds=%d\n",
+                  bleName.c_str(),
+                  addrOk ? 1 : 0,
+                  typeOk ? 1 : 0,
+                  NimBLEDevice::getAddress().toString().c_str(),
+                  m_profileBonded ? 1 : 0,
+                  NimBLEDevice::getNumBonds());
+
+    m_pServer   = NimBLEDevice::createServer();
+    m_pServerCb = new EmulateServerCallbacks(this);
+    m_pServer->setCallbacks(m_pServerCb, true);
+    m_pServer->advertiseOnDisconnect(true);
+
+    // Exposes ONLY 0x180A (Device Info), 0x1812 (HID), and 0x180F (Battery)
+    m_pHid    = new NimBLEHIDDevice(m_pServer);
+    m_pCharCb = new HidCharDebugCallbacks(this);
+    m_pHid->setManufacturer("SYBR");
+
+    if (m_profile.pnpId.size() >= 7 && m_pHid->getPnp()) {
+        m_pHid->getPnp()->setValue(m_profile.pnpId.data(), m_profile.pnpId.size());
+    } else {
+        m_pHid->setPnp(0x02, 0x16C0, 0x05DF, 0x0100);
+    }
+
+    m_pHid->setHidInfo(0x00, 0x03);  // Country=0, RemoteWake | NormallyConnectable
+
+    if (!m_profile.reportMap.empty()) {
+        m_pHid->setReportMap(const_cast<uint8_t*>(m_profile.reportMap.data()),
+                             static_cast<uint16_t>(m_profile.reportMap.size()));
+    } else {
+        Serial.println("[EMU] WARNING: Empty Report Map; fallback to standard map");
+        RemoteProfile fb    = buildStandardHidFallbackProfile();
+        m_profile.reportMap = fb.reportMap;
+        m_pHid->setReportMap(m_profile.reportMap.data(), static_cast<uint16_t>(m_profile.reportMap.size()));
+    }
+
+    if (m_pHid->getPnp()) m_pHid->getPnp()->setCallbacks(m_pCharCb);
+    if (m_pHid->getHidInfo()) m_pHid->getHidInfo()->setCallbacks(m_pCharCb);
+    if (m_pHid->getReportMap()) m_pHid->getReportMap()->setCallbacks(m_pCharCb);
+    if (m_pHid->getHidControl()) m_pHid->getHidControl()->setCallbacks(m_pCharCb);
+    if (m_pHid->getProtocolMode()) m_pHid->getProtocolMode()->setCallbacks(m_pCharCb);
+    if (m_pHid->getBatteryLevel()) m_pHid->getBatteryLevel()->setCallbacks(m_pCharCb);
+
+    const std::vector<HidMapReportSpec> mapSpecs = extractReportSpecsFromMap(m_profile.reportMap);
+
+    std::set<uint8_t> inputIds;
+    std::set<uint8_t> outputIds;
+    std::set<uint8_t> featureIds;
+
+    for (const auto& info : m_profile.inputReports) {
+        inputIds.insert(info.reportId);
+    }
+    for (const auto& btn : m_profile.buttons) {
+        inputIds.insert(btn.reportId);
+    }
+    for (const auto& spec : mapSpecs) {
+        if (spec.hasInput) inputIds.insert(spec.reportId);
+        if (spec.hasOutput) outputIds.insert(spec.reportId);
+        if (spec.hasFeature) featureIds.insert(spec.reportId);
+    }
+    if (inputIds.empty()) {
+        inputIds.insert(0);
+    }
+
+    m_inputChrs.clear();
+    for (uint8_t rid : inputIds) {
+        size_t expectedLen = 0;
+        for (const auto& info : m_profile.inputReports) {
+            if (info.reportId == rid && info.length > 0) {
+                expectedLen = info.length;
+                break;
+            }
+        }
+        if (expectedLen == 0) {
+            for (const auto& btn : m_profile.buttons) {
+                if (btn.reportId == rid && !btn.data.empty()) {
+                    expectedLen = btn.releaseLength ? btn.releaseLength : btn.data.size();
+                    break;
+                }
+            }
+        }
+        if (expectedLen == 0) {
+            expectedLen = 8;
+        }
+
+        NimBLECharacteristic* chr = m_pHid->getInputReport(rid);
+        std::vector<uint8_t>  zeros(expectedLen, 0x00);
+        chr->setValue(zeros.data(), zeros.size());
+        chr->setCallbacks(m_pCharCb);
+        m_inputChrs[rid] = chr;
+        Serial.printf("[EMU] Created Input Report 0x2A4D (rid=0x%02X, initLen=%u)\n",
+                      rid,
+                      static_cast<unsigned>(expectedLen));
+    }
+
+    for (uint8_t rid : outputIds) {
+        NimBLECharacteristic* ochr = m_pHid->getOutputReport(rid);
+        ochr->setCallbacks(m_pCharCb);
+        Serial.printf("[EMU] Created Output Report 0x2A4D (rid=0x%02X)\n", rid);
+    }
+
+    for (uint8_t rid : featureIds) {
+        NimBLECharacteristic* fchr = m_pHid->getFeatureReport(rid);
+        const uint8_t         z    = 0x00;
+        fchr->setValue(&z, 1);
+        fchr->setCallbacks(m_pCharCb);
+        Serial.printf("[EMU] Created Feature Report 0x2A4D (rid=0x%02X)\n", rid);
+    }
+
+    m_cachedBattPct = getBatteryPercent();
+    m_pHid->setBatteryLevel(static_cast<uint8_t>(m_cachedBattPct), false);
+
+    m_pServer->start();
+
+    NimBLEAdvertising*      adv = NimBLEDevice::getAdvertising();
+    NimBLEAdvertisementData advData;
+    advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+    const uint16_t appearance = m_profile.appearance ? m_profile.appearance : GENERIC_HID;
+    advData.setAppearance(appearance);
+    advData.addServiceUUID(NimBLEUUID(static_cast<uint16_t>(0x1812)));
+
+    bool mfgPlaced = false;
+    if (!m_profile.manufacturerData.empty() &&
+        (advData.getPayload().size() + 2 + m_profile.manufacturerData.size() <= 31)) {
+        advData.setManufacturerData(m_profile.manufacturerData);
+        mfgPlaced = true;
+    }
+
+    NimBLEAdvertisementData scanData;
+    scanData.setName(bleName);
+    if (!mfgPlaced && !m_profile.manufacturerData.empty() &&
+        (scanData.getPayload().size() + 2 + m_profile.manufacturerData.size() <= 31)) {
+        scanData.setManufacturerData(m_profile.manufacturerData);
+        mfgPlaced = true;
+    }
+    if (!m_profile.manufacturerData.empty() && !mfgPlaced) {
+        Serial.println("[EMU] Note: Manufacturer data omitted from ADV/ScanResp (31B limit)");
+    }
+
+    adv->setAdvertisementData(advData);
+    adv->setScanResponseData(scanData);
+    adv->enableScanResponse(true);
+    adv->start();
+
+    m_connected         = false;
+    m_encrypted         = false;
+    m_bonded            = m_profileBonded;
+    m_bondJustSaved     = false;
+    m_connHandle        = BLE_HS_CONN_HANDLE_NONE;
+    m_connectMs         = 0;
+    m_secReqCount       = 0;
+    m_connParamsUpdated = false;
+    m_listMode          = false;
+    m_btnSelIdx         = 0;
+    m_activeBtnIdx      = -1;
+    m_lastSentName      = "(none)";
+    m_statusNote        = "";
+    m_holdingUnpair     = false;
+    m_lastBattMs        = millis();
+
+    Serial.printf("[EMU] Advertising '%s' at %s (appearance=0x%04X, map=%uB, btns=%u)\n",
+                  bleName.c_str(),
+                  StorageManager::formatMac(m_activeMac).c_str(),
+                  appearance,
+                  static_cast<unsigned>(m_profile.reportMap.size()),
+                  static_cast<unsigned>(m_profile.buttons.size()));
+    return true;
+}
+
+void EmulateController::stopHidServer() {
+    if (m_activeBtnIdx >= 0) {
+        sendActiveRelease();
+    }
+
+    if (NimBLEDevice::isInitialized()) {
+        NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+        if (adv && adv->isAdvertising()) {
+            adv->stop();
+        }
+        if (m_pServer && m_pServer->getConnectedCount() > 0) {
+            for (uint16_t handle : m_pServer->getPeerDevices()) {
+                m_pServer->disconnect(handle);
+            }
+            delay(80);
+        }
+    }
+
+    m_inputChrs.clear();
+    delete m_pHid;
+    m_pHid = nullptr;
+    delete m_pCharCb;
+    m_pCharCb   = nullptr;
+    m_pServer   = nullptr;
+    m_pServerCb = nullptr;
+
+    if (NimBLEDevice::isInitialized()) {
+        Serial.println("[EMU] Deinitializing NimBLE");
+        if (!NimBLEDevice::deinit(true)) {
+            Serial.println("[EMU] NimBLE deinit failed; restarting ESP32");
+            delay(100);
+            ESP.restart();
+        }
+    }
+
+    m_connected     = false;
+    m_encrypted     = false;
+    m_bonded        = false;
+    m_profileBonded = false;
+    m_bondJustSaved = false;
+    m_connHandle    = BLE_HS_CONN_HANDLE_NONE;
+    delay(80);
+}
+
+void EmulateController::tickBleMaintenance(uint32_t now, StorageManager& storage) {
+    if (!isLiveBle()) {
+        return;
+    }
+
+    if (m_bondJustSaved) {
+        m_bondJustSaved = false;
+        if (m_hasPeerAddr) {
+            storage.setProfileBondedPeer(currentProfileKey(), m_activePeerIdAddr.val, m_activePeerIdAddr.type);
+            Serial.printf("[EMU] Persisted peer bond %s for profile '%s'\n",
+                          NimBLEAddress(m_activePeerIdAddr).toString().c_str(),
+                          currentProfileKey().c_str());
+        }
+    }
+
+    if (m_connected && !m_encrypted && m_connHandle != BLE_HS_CONN_HANDLE_NONE) {
+        const uint32_t dt = now - m_connectMs;
+        if (m_secReqCount == 0 && dt >= 200) {
+            m_secReqCount = 1;
+            int        rc = 0;
+            const bool ok = NimBLEDevice::startSecurity(m_connHandle, &rc);
+            Serial.printf("[EMU +%lums] startSecurity(1st, handle=%u) => ok=%d rc=%d\n",
+                          static_cast<unsigned long>(dt),
+                          m_connHandle,
+                          ok ? 1 : 0,
+                          rc);
+        } else if (m_secReqCount == 1 && dt >= 2500) {
+            m_secReqCount = 2;
+            int        rc = 0;
+            const bool ok = NimBLEDevice::startSecurity(m_connHandle, &rc);
+            Serial.printf("[EMU +%lums] startSecurity(retry, handle=%u) => ok=%d rc=%d\n",
+                          static_cast<unsigned long>(dt),
+                          m_connHandle,
+                          ok ? 1 : 0,
+                          rc);
+        }
+    }
+
+    if (m_connected && !m_connParamsUpdated && m_connHandle != BLE_HS_CONN_HANDLE_NONE && m_pServer) {
+        const uint32_t dt = now - m_connectMs;
+        if (m_encrypted || dt >= 1000) {
+            m_connParamsUpdated = true;
+            m_pServer->updateConnParams(m_connHandle, 6, 12, 0, 400);
+            Serial.printf("[EMU +%lums] Requested HID connParams (7.5-15ms, lat=0, to=4s)\n",
+                          static_cast<unsigned long>(dt));
+        }
+    }
+
+    if (now - m_lastBattMs >= 30000) {
+        m_lastBattMs    = now;
+        m_cachedBattPct = getBatteryPercent();
+        if (m_pHid) {
+            m_pHid->setBatteryLevel(static_cast<uint8_t>(m_cachedBattPct), m_connected);
+        }
+    }
+}
+
+int EmulateController::findBoundButton(int8_t x, int8_t y, bool fn) const {
+    for (int i = 0; i < static_cast<int>(m_profile.buttons.size()); ++i) {
+        const auto& b = m_profile.buttons[i];
+        if (b.keyX == x && b.keyY == y && b.keyFn == fn) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void EmulateController::sendButtonPress(int btnIdx, KeyCoord triggerCoord) {
+    if (btnIdx < 0 || btnIdx >= static_cast<int>(m_profile.buttons.size())) {
+        return;
+    }
+    const auto& btn = m_profile.buttons[btnIdx];
+    m_lastSentName  = btn.name;
+
+    auto it = m_inputChrs.find(btn.reportId);
+    if (it == m_inputChrs.end() || it->second == nullptr) {
+        Serial.printf("[EMU] ERROR: No Input Report characteristic for reportId=0x%02X\n", btn.reportId);
+        return;
+    }
+    if (!m_connected) {
+        Serial.printf("[EMU] Button '%s' pressed while not connected\n", btn.name.c_str());
+        return;
+    }
+
+    const bool ok = it->second->notify(btn.data.data(), btn.data.size());
+    Serial.printf("[EMU +%lums] TX Press '%s' (RID=0x%02X, %uB): %s -> %s\n",
+                  static_cast<unsigned long>(elapsedSinceConnectMs()),
+                  btn.name.c_str(),
+                  btn.reportId,
+                  static_cast<unsigned>(btn.data.size()),
+                  bytesToHexSpaced(btn.data).c_str(),
+                  ok ? "OK" : "FAIL");
+
+    m_activeBtnIdx     = btnIdx;
+    m_activeTriggerKey = triggerCoord;
+}
+
+void EmulateController::sendActiveRelease() {
+    if (m_activeBtnIdx < 0 || m_activeBtnIdx >= static_cast<int>(m_profile.buttons.size())) {
+        m_activeBtnIdx = -1;
+        return;
+    }
+    const auto& btn = m_profile.buttons[m_activeBtnIdx];
+    auto        it  = m_inputChrs.find(btn.reportId);
+    if (it != m_inputChrs.end() && it->second != nullptr && m_connected) {
+        const size_t         relLen = btn.releaseLength ? btn.releaseLength : btn.data.size();
+        std::vector<uint8_t> zeros(relLen, 0x00);
+        const bool           ok = it->second->notify(zeros.data(), zeros.size());
+        Serial.printf("[EMU +%lums] TX Release '%s' (RID=0x%02X, %uB zeros) -> %s\n",
+                      static_cast<unsigned long>(elapsedSinceConnectMs()),
+                      btn.name.c_str(),
+                      btn.reportId,
+                      static_cast<unsigned>(relLen),
+                      ok ? "OK" : "FAIL");
+    }
+    m_activeBtnIdx     = -1;
+    m_activeTriggerKey = {-1, -1};
+}
+
+bool EmulateController::saveActiveProfile(StorageManager& storage) {
+    if (m_profile.isBuiltinFallback || m_loadedFileStem.isEmpty()) {
+        m_statusNote = "Applied (built-in session)";
+        return true;
+    }
+    String outPath;
+    if (storage.saveProfileToStem(m_loadedFileStem, m_profile, outPath)) {
+        m_statusNote = "Saved to " + String(storage.backendName());
+        return true;
+    }
+    m_statusNote = "Save failed!";
+    return false;
+}
+
+void EmulateController::unpairThisProfile(UiManager& ui, StorageManager& storage) {
+    if (!isLiveBle()) {
+        return;
+    }
+    if (m_activeBtnIdx >= 0) {
+        sendActiveRelease();
+    }
+
+    if (NimBLEAdvertising* adv = NimBLEDevice::getAdvertising()) {
+        adv->stop();
+    }
+    if (m_pServer && m_pServer->getConnectedCount() > 0) {
+        for (uint16_t handle : m_pServer->getPeerDevices()) {
+            m_pServer->disconnect(handle);
+        }
+        delay(100);
+    }
+
+    const String profKey = currentProfileKey();
+    bool         hadPeer = false;
+    if (m_hasPeerAddr) {
+        const NimBLEAddress peerAddr(m_activePeerIdAddr);
+        hadPeer = NimBLEDevice::deleteBond(peerAddr);
+        Serial.printf("[EMU] Unpair profile '%s': deleteBond(%s) => %d\n",
+                      profKey.c_str(),
+                      peerAddr.toString().c_str(),
+                      hadPeer ? 1 : 0);
+    } else {
+        uint8_t pVal[6] = {0};
+        uint8_t pType   = 0;
+        if (storage.getProfileBondedPeer(profKey, pVal, pType)) {
+            ble_addr_t raw{};
+            memcpy(raw.val, pVal, 6);
+            raw.type = pType;
+            hadPeer  = NimBLEDevice::deleteBond(NimBLEAddress(raw));
+            Serial.printf("[EMU] Unpair stored peer for '%s' => %d\n", profKey.c_str(), hadPeer ? 1 : 0);
+        }
+    }
+
+    storage.clearProfileBondedPeer(profKey);
+    m_hasPeerAddr   = false;
+    m_profileBonded = false;
+    m_bonded        = false;
+    m_encrypted     = false;
+    m_connected     = false;
+    m_bondJustSaved = false;
+    m_statusNote    = hadPeer ? "Profile unpaired (others kept)" : "Unpaired (try New MAC if sticky)";
+
+    if (NimBLEAdvertising* adv = NimBLEDevice::getAdvertising()) {
+        adv->start();
+    }
+    renderEmulatingOrEdit(ui);
+}
+
+void EmulateController::clearAllBleBonds(UiManager& ui, StorageManager& storage) {
+    if (!isLiveBle()) {
+        return;
+    }
+    if (m_activeBtnIdx >= 0) {
+        sendActiveRelease();
+    }
+    Serial.println("[EMU] Clearing ALL BLE bonds across all profiles");
+    if (NimBLEAdvertising* adv = NimBLEDevice::getAdvertising()) {
+        adv->stop();
+    }
+    if (m_pServer && m_pServer->getConnectedCount() > 0) {
+        for (uint16_t handle : m_pServer->getPeerDevices()) {
+            m_pServer->disconnect(handle);
+        }
+        delay(100);
+    }
+    NimBLEDevice::deleteAllBonds();
+    storage.clearAllProfileBondedPeers();
+    m_hasPeerAddr   = false;
+    m_profileBonded = false;
+    m_bonded        = false;
+    m_encrypted     = false;
+    m_connected     = false;
+    m_bondJustSaved = false;
+    m_statusNote    = "ALL BLE bonds cleared!";
+    if (NimBLEAdvertising* adv = NimBLEDevice::getAdvertising()) {
+        adv->start();
+    }
+    renderEmulatingOrEdit(ui);
+}
+
+void EmulateController::renderEmulatingOrEdit(UiManager& ui, float bondHoldProgress) {
+    const bool live = isLiveBle();
+    String     badge;
+    if (!live) {
+        badge = "EDIT " + String(m_profile.buttons.size()) + "btn";
+    } else {
+        String bleTag;
+        if (!m_connected) {
+            bleTag = m_profileBonded ? "ADV(BOND)" : "ADV";
+        } else if (m_encrypted) {
+            bleTag = m_profileBonded ? "ENC+BOND" : "ENC";
+        } else if (m_profileBonded) {
+            bleTag = "CONN+BOND";
+        } else {
+            bleTag = "CONN";
+        }
+        badge = bleTag + " " + String(m_cachedBattPct) + "%";
+    }
+
+    ui.beginFrame(m_profile.profileName, badge, live ? UiManager::kAccentBlue : UiManager::kAccentTeal);
+
+    auto& c = ui.canvas();
+    c.setTextSize(1);
+
+    if (!live) {
+        c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
+        c.drawString("Offline Editor (auto-saves)", 5, 21);
+        c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
+        c.drawString("MAC: " + StorageManager::formatMac(m_activeMac), 5, 32);
+    } else {
+        String statusText;
+        if (m_connected) {
+            statusText = "Connected";
+            statusText += m_profileBonded ? " | Bonded" : " | Unbonded";
+            statusText += m_encrypted ? " | Enc" : " | Plain";
+        } else {
+            statusText = "MAC: " + StorageManager::formatMac(m_activeMac);
+        }
+        c.setTextColor(m_connected ? UiManager::kTextGreen : UiManager::kTextYellow, UiManager::kBg);
+        c.drawString(UiManager::truncateText(statusText, 38), 5, 21);
+
+        c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
+        c.drawString(UiManager::truncateText("Last: " + m_lastSentName, 27), 5, 32);
+        c.setTextDatum(TR_DATUM);
+        c.setTextColor(m_listMode ? UiManager::kTextOrange : UiManager::kTextGreen, UiManager::kBg);
+        c.drawString(m_listMode ? "[LIST]" : "[KEYS]", UiManager::kWidth - 5, 32);
+        c.setTextDatum(TL_DATUM);
+    }
+
+    c.drawFastHLine(0, 42, UiManager::kWidth, 0x39E7);
+
+    if (!m_profile.buttons.empty()) {
+        m_btnSelIdx = std::max(0, std::min(m_btnSelIdx, static_cast<int>(m_profile.buttons.size()) - 1));
+    } else {
+        m_btnSelIdx = 0;
+    }
+
+    std::vector<ListItem> items;
+    items.reserve(m_profile.buttons.size());
+    for (const auto& b : m_profile.buttons) {
+        ListItem item;
+        item.label      = b.name;
+        item.tag        = b.keyLabel.isEmpty() ? "(list)" : ("[" + b.keyLabel + "]");
+        item.labelColor = UiManager::kTextWhite;
+        item.tagColor   = b.keyLabel.isEmpty() ? UiManager::kTextMuted : UiManager::kTextCyan;
+        items.push_back(item);
+    }
+    ui.drawList(items, m_btnSelIdx, 45, 4);
+
+    if (!m_statusNote.isEmpty()) {
+        c.fillRect(0, 108, UiManager::kWidth, 12, 0x1322);
+        c.setTextColor(UiManager::kTextGreen, 0x1322);
+        c.drawString(UiManager::truncateText(m_statusNote, 38), 5, 110);
+    }
+
+    if (bondHoldProgress >= 0.0f) {
+        ui.drawHoldBar("Hold Fn+Bksp to unpair profile...", bondHoldProgress);
+    }
+
+    if (!live) {
+        ui.drawHintBar("Up/Dn:Sel Ent/Tab:Actions Esc:Back");
+    } else if (m_listMode) {
+        ui.drawHintBar("Ent:Send Tab:Menu OPT:Keys Fn+Esc:Back");
+    } else {
+        ui.drawHintBar("OPT:List Tab:Menu Fn+Esc:Back");
+    }
+    ui.present();
+}
+
+void EmulateController::openActionMenu(UiManager& ui, State returnTo) {
+    if (m_activeBtnIdx >= 0) {
+        sendActiveRelease();
+    }
+    m_returnState  = returnTo;
+    m_actionSelIdx = 0;
+    m_state        = State::ACTION_MENU;
+    ui.resetInputEdgeState();
+    renderActionMenu(ui);
+}
+
+void EmulateController::renderActionMenu(UiManager& ui) {
+    const String btnName = m_profile.buttons.empty() ? String("(none)") : m_profile.buttons[m_btnSelIdx].name;
+    ui.beginFrame("Actions: " + btnName, StorageManager::formatMac(m_activeMac).substring(9), UiManager::kAccentTeal);
+
+    std::vector<ListItem> items;
+    const bool            hasButtons = !m_profile.buttons.empty();
+    if (hasButtons) {
+        items.push_back({"1. Remap Key", m_profile.buttons[m_btnSelIdx].keyLabel, UiManager::kTextWhite, UiManager::kTextCyan});
+        items.push_back({"2. Rename Button", "", UiManager::kTextWhite, UiManager::kTextCyan});
+        items.push_back({"3. Move Button Up/Down", "", UiManager::kTextWhite, UiManager::kTextCyan});
+        items.push_back({"4. Sort Buttons: A-Z", "", UiManager::kTextWhite, UiManager::kTextCyan});
+        items.push_back({"5. Sort Buttons: Last Added", "", UiManager::kTextWhite, UiManager::kTextCyan});
+    }
+    if (isLiveBle()) {
+        items.push_back({"Unpair This Profile", "", UiManager::kTextOrange, UiManager::kTextOrange});
+        items.push_back({"New MAC & Unpair", "", UiManager::kTextYellow, UiManager::kTextYellow});
+        items.push_back({"Clear ALL BLE Bonds", "", UiManager::kTextRed, UiManager::kTextRed});
+    } else {
+        items.push_back({"New Profile MAC", "", UiManager::kTextYellow, UiManager::kTextYellow});
+    }
+    items.push_back({"Controls & Help", "", UiManager::kTextCyan, UiManager::kTextCyan});
+
+    m_actionSelIdx = std::max(0, std::min(m_actionSelIdx, static_cast<int>(items.size()) - 1));
+    ui.drawList(items, m_actionSelIdx, 21, 6);
+    ui.drawHintBar("Up/Dn:Sel  Enter:Run  Esc:Back");
+    ui.present();
+}
+
+void EmulateController::renderMoveButton(UiManager& ui) {
+    const String btnName = m_profile.buttons.empty() ? String("") : m_profile.buttons[m_btnSelIdx].name;
+    ui.beginFrame("Move Button", String(m_btnSelIdx + 1) + "/" + String(m_profile.buttons.size()), UiManager::kAccentTeal);
+
+    auto& c = ui.canvas();
+    c.setTextSize(1);
+    c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
+    c.drawString(UiManager::truncateText("Moving: " + btnName, 38), 5, 22);
+    c.drawFastHLine(0, 33, UiManager::kWidth, 0x39E7);
+
+    std::vector<ListItem> items;
+    items.reserve(m_profile.buttons.size());
+    for (const auto& b : m_profile.buttons) {
+        ListItem item;
+        item.label      = b.name;
+        item.tag        = b.keyLabel.isEmpty() ? "(list)" : ("[" + b.keyLabel + "]");
+        item.labelColor = UiManager::kTextWhite;
+        item.tagColor   = UiManager::kTextCyan;
+        items.push_back(item);
+    }
+    ui.drawList(items, m_btnSelIdx, 37, 5);
+    ui.drawHintBar("Up/Dn:Move  Enter/Esc:Done");
+    ui.present();
+}
+
+void EmulateController::renderHelpScreen(UiManager& ui) {
+    std::vector<String> lines = {
+        "OPT       : Toggle [KEYS]/[LIST] mode",
+        "Tab/Fn+Tab: Actions (Remap/Rename/MAC)",
+        "Up/Dn(; .): Scroll list / Move button",
+        "Fn+Bksp 3s: Unpair this profile only",
+        "Fn+Esc (`): Back | Fn+P: Screenshot",
+        "Aa / Tab  : Shift / CAPS in text box",
+    };
+    ui.drawHelpScreen("SYBR Controls", lines, "Press any key to return", UiManager::kAccentTeal);
+}
+
+bool EmulateController::update(UiManager& ui, StorageManager& storage) {
+    const InputSnapshot snap = ui.pollInput();
+    const uint32_t      now  = millis();
+
+    if (m_state != State::SELECT_PROFILE && m_state != State::EDIT_BUTTONS) {
+        tickBleMaintenance(now, storage);
+    }
+
+    switch (m_state) {
+        case State::SELECT_PROFILE: {
+            if (snap.navBack() || snap.navFnEsc()) {
+                return false;
+            }
+            if (snap.isJustPressed(3, 2)) {  // 's' toggles A-Z / Last Changed
+                m_sortMode = (m_sortMode == RemoteSortMode::ALPHABETICAL) ? RemoteSortMode::LAST_CHANGED
+                                                                          : RemoteSortMode::ALPHABETICAL;
+                storage.setRemoteSortMode(m_sortMode);
+                refreshProfileList(storage);
+                renderProfileList(ui, storage);
+                break;
+            }
+            const int totalItems = 1 + static_cast<int>(m_profiles.size());
+            if (snap.navUp() && m_profileSelIdx > 0) {
+                m_profileSelIdx--;
+                renderProfileList(ui, storage);
+            } else if (snap.navDown() && m_profileSelIdx < totalItems - 1) {
+                m_profileSelIdx++;
+                renderProfileList(ui, storage);
+            } else if (snap.justTab) {
+                if (m_profileSelIdx >= 1) {
+                    m_loadedFileStem = m_profiles[m_profileSelIdx - 1].fileStem;
+                    if (storage.loadProfile(m_loadedFileStem, m_profile)) {
+                        m_activeMac  = storage.getOrCreateProfileMac(currentProfileKey());
+                        m_state      = State::EDIT_BUTTONS;
+                        m_btnSelIdx  = 0;
+                        m_statusNote = "";
+                        ui.resetInputEdgeState();
+                        renderEmulatingOrEdit(ui);
+                    }
+                }
+            } else if (snap.navEnter()) {
+                if (m_profileSelIdx == 0) {
+                    m_profile        = buildStandardHidFallbackProfile();
+                    m_loadedFileStem = "";
+                } else {
+                    m_loadedFileStem = m_profiles[m_profileSelIdx - 1].fileStem;
+                    if (!storage.loadProfile(m_loadedFileStem, m_profile)) {
+                        ui.drawMessage("Load Error",
+                                       "Failed reading " + m_loadedFileStem + ".json",
+                                       "",
+                                       "",
+                                       "Press any key...",
+                                       UiManager::kTextRed);
+                        delay(1200);
+                        renderProfileList(ui, storage);
+                        return true;
+                    }
+                }
+                if (startHidServer(ui, storage)) {
+                    m_state = State::EMULATING;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                    m_lastUiMs = millis();
+                }
+            }
+            break;
+        }
+
+        case State::EDIT_BUTTONS: {
+            if (snap.navBack() || snap.navFnEsc()) {
+                m_state = State::SELECT_PROFILE;
+                refreshProfileList(storage);
+                ui.resetInputEdgeState();
+                renderProfileList(ui, storage);
+                return true;
+            }
+            if (snap.navUp() && m_btnSelIdx > 0) {
+                m_btnSelIdx--;
+                renderEmulatingOrEdit(ui);
+            } else if (snap.navDown() && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
+                m_btnSelIdx++;
+                renderEmulatingOrEdit(ui);
+            } else if (snap.justTab || snap.navEnter()) {
+                openActionMenu(ui, State::EDIT_BUTTONS);
+            }
+            break;
+        }
+
+        case State::EMULATING: {
+            if (m_activeBtnIdx >= 0 && !snap.isHeld(m_activeTriggerKey.x, m_activeTriggerKey.y)) {
+                sendActiveRelease();
+                renderEmulatingOrEdit(ui);
+                m_lastUiMs = now;
+            }
+
+            if (snap.navFnEsc()) {
+                stopHidServer();
+                m_state = State::SELECT_PROFILE;
+                refreshProfileList(storage);
+                ui.resetInputEdgeState();
+                renderProfileList(ui, storage);
+                return true;
+            }
+
+            float holdProgress = -1.0f;
+            if (snap.fn && snap.isHeld(13, 0)) {
+                if (!m_holdingUnpair) {
+                    m_holdingUnpair   = true;
+                    m_unpairHoldStart = now;
+                }
+                const uint32_t elapsed = now - m_unpairHoldStart;
+                holdProgress           = static_cast<float>(elapsed) / 3000.0f;
+                if (elapsed >= 3000) {
+                    m_holdingUnpair = false;
+                    unpairThisProfile(ui, storage);
+                    m_lastUiMs = now;
+                    return true;
+                }
+                renderEmulatingOrEdit(ui, holdProgress);
+                return true;
+            } else if (m_holdingUnpair) {
+                m_holdingUnpair = false;
+                renderEmulatingOrEdit(ui);
+            }
+
+            const bool tabBound = (findBoundButton(0, 1, false) >= 0);
+            if ((snap.fn && snap.justTab) || (snap.justTab && (m_listMode || !tabBound))) {
+                openActionMenu(ui, State::EMULATING);
+                return true;
+            }
+
+            if (snap.isJustPressed(1, 3)) {  // OPT
+                m_listMode   = !m_listMode;
+                m_statusNote = m_listMode ? "List Mode: Up/Dn + Enter" : "Keys Mode: Hotkeys active";
+                renderEmulatingOrEdit(ui);
+                m_lastUiMs = now;
+            }
+
+            bool needRedraw = false;
+            for (const auto& kc : snap.justPressed) {
+                if (UiManager::isModifierCoord(kc.x, kc.y)) {
+                    continue;
+                }
+
+                if (m_listMode) {
+                    if (kc.x == 11 && kc.y == 2 && m_btnSelIdx > 0) {
+                        m_btnSelIdx--;
+                        needRedraw = true;
+                        continue;
+                    }
+                    if (kc.x == 11 && kc.y == 3 && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
+                        m_btnSelIdx++;
+                        needRedraw = true;
+                        continue;
+                    }
+                    if (kc.x == 13 && kc.y == 2) {
+                        sendButtonPress(m_btnSelIdx, kc);
+                        needRedraw = true;
+                        continue;
+                    }
+                }
+
+                const int boundIdx = findBoundButton(kc.x, kc.y, snap.fn);
+                if (boundIdx >= 0) {
+                    m_btnSelIdx  = boundIdx;
+                    m_statusNote = "";
+                    sendButtonPress(boundIdx, kc);
+                    needRedraw = true;
+                } else if (!m_listMode) {
+                    if (kc.x == 11 && kc.y == 2 && m_btnSelIdx > 0) {
+                        m_btnSelIdx--;
+                        needRedraw = true;
+                    } else if (kc.x == 11 && kc.y == 3 &&
+                               m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
+                        m_btnSelIdx++;
+                        needRedraw = true;
+                    } else if (kc.x == 13 && kc.y == 2) {
+                        m_statusNote = "";
+                        sendButtonPress(m_btnSelIdx, kc);
+                        needRedraw = true;
+                    }
+                }
+            }
+
+            if (needRedraw || (now - m_lastUiMs >= 400)) {
+                renderEmulatingOrEdit(ui);
+                m_lastUiMs = now;
+            }
+            break;
+        }
+
+        case State::ACTION_MENU: {
+            if (snap.navBack() || snap.navFnEsc() || snap.justTab) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                m_lastUiMs = now;
+                break;
+            }
+
+            const bool hasButtons  = !m_profile.buttons.empty();
+            const bool live        = isLiveBle();
+            const int  baseIdx     = hasButtons ? 5 : 0;
+            const int  unpairIdx   = live ? baseIdx : -1;
+            const int  newMacIdx   = live ? (baseIdx + 1) : baseIdx;
+            const int  clearAllIdx = live ? (baseIdx + 2) : -1;
+            const int  helpIdx     = newMacIdx + (live ? 2 : 1);
+            const int  totalAction = helpIdx + 1;
+
+            if (snap.navUp() && m_actionSelIdx > 0) {
+                m_actionSelIdx--;
+                renderActionMenu(ui);
+            } else if (snap.navDown() && m_actionSelIdx < totalAction - 1) {
+                m_actionSelIdx++;
+                renderActionMenu(ui);
+            } else if (snap.navEnter()) {
+                if (hasButtons && m_actionSelIdx == 0) {
+                    m_waitKeyRelease = true;
+                    m_state          = State::REMAP_KEY;
+                    ui.drawMessage("Remap Button Key",
+                                   "Press new key for: " + m_profile.buttons[m_btnSelIdx].name,
+                                   "Current: " + (m_profile.buttons[m_btnSelIdx].keyLabel.isEmpty()
+                                                      ? String("(unbound)")
+                                                      : m_profile.buttons[m_btnSelIdx].keyLabel),
+                                   "OPT=Unbind | Fn+Esc=Cancel",
+                                   "Waiting for key...",
+                                   UiManager::kAccentTeal);
+                } else if (hasButtons && m_actionSelIdx == 1) {
+                    m_inputText = m_profile.buttons[m_btnSelIdx].name;
+                    m_state     = State::RENAME_BUTTON;
+                    ui.drawTextPrompt("Rename Button",
+                                      "Old: " + m_inputText,
+                                      m_inputText,
+                                      "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                      UiManager::kAccentTeal);
+                } else if (hasButtons && m_actionSelIdx == 2) {
+                    m_state = State::MOVE_BUTTON;
+                    renderMoveButton(ui);
+                } else if (hasButtons && m_actionSelIdx == 3) {
+                    const String curName = m_profile.buttons[m_btnSelIdx].name;
+                    std::sort(m_profile.buttons.begin(),
+                              m_profile.buttons.end(),
+                              [](const LearnedButton& a, const LearnedButton& b) {
+                                  String al = a.name;
+                                  String bl = b.name;
+                                  al.toLowerCase();
+                                  bl.toLowerCase();
+                                  const int c = al.compareTo(bl);
+                                  if (c != 0) return c < 0;
+                                  return a.addedOrder < b.addedOrder;
+                              });
+                    for (int i = 0; i < static_cast<int>(m_profile.buttons.size()); ++i) {
+                        if (m_profile.buttons[i].name == curName) {
+                            m_btnSelIdx = i;
+                            break;
+                        }
+                    }
+                    saveActiveProfile(storage);
+                    m_state = m_returnState;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else if (hasButtons && m_actionSelIdx == 4) {
+                    const String curName = m_profile.buttons[m_btnSelIdx].name;
+                    std::sort(m_profile.buttons.begin(),
+                              m_profile.buttons.end(),
+                              [](const LearnedButton& a, const LearnedButton& b) {
+                                  return a.addedOrder > b.addedOrder;
+                              });
+                    for (int i = 0; i < static_cast<int>(m_profile.buttons.size()); ++i) {
+                        if (m_profile.buttons[i].name == curName) {
+                            m_btnSelIdx = i;
+                            break;
+                        }
+                    }
+                    saveActiveProfile(storage);
+                    m_state = m_returnState;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else if (live && m_actionSelIdx == unpairIdx) {
+                    unpairThisProfile(ui, storage);
+                    m_state = State::EMULATING;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else if (m_actionSelIdx == newMacIdx) {
+                    if (live) {
+                        unpairThisProfile(ui, storage);
+                        m_activeMac = storage.regenerateProfileMac(currentProfileKey());
+                        if (startHidServer(ui, storage)) {
+                            m_statusNote = "New MAC: " + StorageManager::formatMac(m_activeMac);
+                        }
+                        m_state = State::EMULATING;
+                    } else {
+                        m_activeMac  = storage.regenerateProfileMac(currentProfileKey());
+                        m_statusNote = "New MAC: " + StorageManager::formatMac(m_activeMac);
+                        m_state      = State::EDIT_BUTTONS;
+                    }
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else if (live && m_actionSelIdx == clearAllIdx) {
+                    clearAllBleBonds(ui, storage);
+                    m_state = State::EMULATING;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else if (m_actionSelIdx == helpIdx) {
+                    m_state = State::HELP_SCREEN;
+                    renderHelpScreen(ui);
+                }
+            }
+            break;
+        }
+
+        case State::REMAP_KEY: {
+            if (m_waitKeyRelease) {
+                if (!snap.isAnyHeld()) {
+                    m_waitKeyRelease = false;
+                }
+                break;
+            }
+            if (snap.navFnEsc()) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                break;
+            }
+
+            LearnedButton& target      = m_profile.buttons[m_btnSelIdx];
+            bool           boundChosen = false;
+            if (snap.isJustPressed(1, 3)) {  // OPT -> unbind
+                target.keyX     = -1;
+                target.keyY     = -1;
+                target.keyFn    = false;
+                target.keyLabel = "";
+                boundChosen     = true;
+            } else {
+                for (const auto& kc : snap.justPressed) {
+                    if (!UiManager::isModifierCoord(kc.x, kc.y)) {
+                        target.keyX     = kc.x;
+                        target.keyY     = kc.y;
+                        target.keyFn    = snap.fn;
+                        target.keyLabel = UiManager::formatKeyLabel(kc.x, kc.y, snap.fn);
+                        boundChosen     = true;
+                        break;
+                    }
+                }
+            }
+
+            if (boundChosen) {
+                if (target.keyX >= 0) {
+                    for (int i = 0; i < static_cast<int>(m_profile.buttons.size()); ++i) {
+                        if (i == m_btnSelIdx) continue;
+                        auto& other = m_profile.buttons[i];
+                        if (other.keyX == target.keyX && other.keyY == target.keyY && other.keyFn == target.keyFn) {
+                            other.keyX     = -1;
+                            other.keyY     = -1;
+                            other.keyFn    = false;
+                            other.keyLabel = "";
+                        }
+                    }
+                }
+                saveActiveProfile(storage);
+                Serial.printf("[EMU] Remapped '%s' => %s\n",
+                              target.name.c_str(),
+                              target.keyLabel.isEmpty() ? "(unbound)" : target.keyLabel.c_str());
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+            }
+            break;
+        }
+
+        case State::RENAME_BUTTON: {
+            if (snap.navFnEsc()) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                break;
+            }
+
+            bool changed = false;
+            if (snap.justTab || (snap.fn && snap.justShift)) {
+                ui.toggleCapsLock();
+                changed = true;
+            }
+            for (char c : snap.typedChars) {
+                if (m_inputText.length() < 20) {
+                    m_inputText += c;
+                    changed = true;
+                }
+            }
+            if (snap.justDel && !m_inputText.isEmpty()) {
+                m_inputText.remove(m_inputText.length() - 1);
+                changed = true;
+            }
+
+            if (snap.justEnter) {
+                m_inputText.trim();
+                if (!m_inputText.isEmpty()) {
+                    m_profile.buttons[m_btnSelIdx].name = m_inputText;
+                    saveActiveProfile(storage);
+                    Serial.printf("[EMU] Renamed button[%d] => '%s'\n", m_btnSelIdx, m_inputText.c_str());
+                }
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                break;
+            }
+
+            if (changed) {
+                ui.drawTextPrompt("Rename Button",
+                                  "Old: " + m_profile.buttons[m_btnSelIdx].name,
+                                  m_inputText,
+                                  "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                  UiManager::kAccentTeal);
+            }
+            break;
+        }
+
+        case State::MOVE_BUTTON: {
+            if (snap.navUp() && m_btnSelIdx > 0) {
+                std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx - 1]);
+                m_btnSelIdx--;
+                renderMoveButton(ui);
+            } else if (snap.navDown() && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
+                std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx + 1]);
+                m_btnSelIdx++;
+                renderMoveButton(ui);
+            } else if (snap.navEnter() || snap.navBack() || snap.navFnEsc()) {
+                saveActiveProfile(storage);
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+            }
+            break;
+        }
+
+        case State::HELP_SCREEN: {
+            if (!snap.justPressed.empty()) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+            }
+            break;
+        }
+    }
+
+    return true;
+}

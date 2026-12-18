@@ -1,0 +1,6 @@
+.pio/
+.vscode/.browse.c_cpp.db*
+__pycache__/
+*.py[cod]
+backup/
+tools/
