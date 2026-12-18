@@ -4,7 +4,7 @@
 
 **专为 M5Stack Cardputer ADV 打造的独立蓝牙 BLE HID 遥控器克隆与模拟工具**
 
-[English](../README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+[English](../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md)
 
 </div>
 
@@ -61,7 +61,7 @@
 ### 方式一：通过 Cardputer-Adv Launcher / M5Launcher 安装（最简单，无需电脑线刷）
 如果你的 Cardputer ADV 已经安装了 **bmorcelli 的 Launcher**：
 1. 前往 [GitHub Releases](https://github.com/tmeng94/SYBR/releases) 页面下载 **`SYBR-CardputerADV-Launcher.bin`**。
-2. 将该 `.bin` 文件复制到 microSD 卡（如 `/apps/` 目录或根目录），或在 Launcher 的固件目录（Catalog）上线后直接 OTA 安装。
+2. 将该 `.bin` 文件复制到 microSD 卡（如 `/apps/` 目录或根目录）。
 3. 插入 microSD 卡开机进入 Launcher，选中 `SYBR-CardputerADV-Launcher.bin` 即可直接启动！主页左上角会显示 **SYBR v1.0.0**。
 
 ### 方式二：网页刷机工具 / `esptool` 整包烧录（独立固件安装）
@@ -158,10 +158,6 @@ pio device monitor -b 115200
   通过 USB-C 连接电脑并打开串口监视器，波特率 **`115200`**（建议关闭 DTR/RTS），可实时查看运行日志。
 
 ---
-
-## Cardputer-Adv Launcher 固件目录集成
-
-关于发布二进制格式说明及提交至 bmorcelli Launcher 固件目录的步骤，请参阅 [Launcher Catalog 指南](LAUNCHER_CATALOG.md)。
 
 ## 开源协议
 

@@ -4,7 +4,7 @@
 
 **M5Stack Cardputer ADV 向けスタンドアロン BLE HID リモコンクローン＆エミュレーター**
 
-[English](../README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
+[English](../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md)
 
 </div>
 
@@ -61,7 +61,7 @@
 ### 方法 1：Cardputer-Adv Launcher / M5Launcher から起動（最も簡単・PC 不要）
 すでに **bmorcelli 氏の Launcher** を導入済みの場合：
 1. [GitHub Releases](https://github.com/tmeng94/SYBR/releases) から **`SYBR-CardputerADV-Launcher.bin`** をダウンロードします。
-2. microSD カード（`/apps/` フォルダやルート直下）にコピーするか、Firmware Catalog 掲載後は Launcher の OTA 機能から直接導入します。
+2. microSD カード（`/apps/` フォルダやルート直下）にコピーします。
 3. Launcher を起動して `SYBR-CardputerADV-Launcher.bin` を選択すればすぐに使えます。ホーム画面上部に **SYBR v1.0.0** と表示されます。
 
 ### 方法 2：Web Flasher または `esptool` で単体書き込み
@@ -146,10 +146,6 @@ pio device monitor -b 115200
   USB-C 経由でボーレート **`115200`**（DTR/RTS 無効推奨）に接続すると、詳細ログをリアルタイムで確認できます。
 
 ---
-
-## Cardputer-Adv Launcher カタログ連携
-
-Launcher / M5Launcher 向けバイナリ仕様およびカタログ登録手順については [Launcher Catalog ガイド](LAUNCHER_CATALOG.md) をご覧ください。
 
 ## ライセンス
 

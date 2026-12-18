@@ -4,7 +4,7 @@
 
 **Standalone BLE HID Remote Cloner & Emulator for M5Stack Cardputer ADV**
 
-[English](README.md) | [简体中文](docs/README.zh-CN.md) | [繁體中文](docs/README.zh-TW.md) | [日本語](docs/README.ja.md)
+[English](README.md) | [简体中文](docs/README.zh-Hans.md) | [繁體中文](docs/README.zh-Hant.md) | [日本語](docs/README.ja.md)
 
 </div>
 
@@ -64,7 +64,7 @@ Choose whichever installation method is easiest for you:
 ### Option 1: Cardputer-Adv Launcher / M5Launcher (Easiest — No PC Flashing Needed)
 If you already run **bmorcelli's Launcher** on your Cardputer ADV:
 1. Download **`SYBR-CardputerADV-Launcher.bin`** from the [GitHub Releases](https://github.com/tmeng94/SYBR/releases) page.
-2. Copy the `.bin` file onto your microSD card (for example into `/apps/` or the root folder), or install it from the OTA Firmware Catalog once listed.
+2. Copy the `.bin` file onto your microSD card (for example into `/apps/` or the root folder).
 3. Insert the microSD card into your Cardputer ADV, open Launcher, select `SYBR-CardputerADV-Launcher.bin`, and launch! You should see **SYBR v1.0.0** in the top bar.
 
 ### Option 2: Browser Web Flasher or `esptool` (Standalone Install)
@@ -164,10 +164,6 @@ All saved remotes live in `/sybr/remotes/<name>.json`. These JSON files contain 
   Connect via USB-C at **115200 baud** (`monitor_dtr = 0`, `monitor_rts = 0`) to inspect detailed serial logs.
 
 ---
-
-## Cardputer-Adv Launcher Catalog
-
-Interested in Launcher / M5Launcher packaging details or submitting SYBR to the Firmware Catalog? See [docs/LAUNCHER_CATALOG.md](docs/LAUNCHER_CATALOG.md).
 
 ## License
 
