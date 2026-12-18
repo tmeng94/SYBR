@@ -14,6 +14,10 @@
 
 你可以直接学习实体蓝牙电视/机顶盒遥控器（如 Android TV、Google TV / Chromecast、Fire TV、ONN 以及蓝牙翻页器/遥控器）的按键，将其绑定到 Cardputer ADV 键盘的任意按键上，并为每份遥控器配置独立的蓝牙身份地址，实现一机控制多台互不干扰的蓝牙设备。
 
+<p align="center">
+  <img src="../assets/screenshots/home.png" alt="SYBR 主界面" width="320" />
+</p>
+
 ---
 
 ## 核心功能
@@ -99,6 +103,14 @@ pio device monitor -b 115200
    - 重复以上步骤录制所有需要的按键。
 6. 全部录完后按 **`Fn + S`**，输入遥控器配置名称（如 `LivingRoomTV`）并按 **`Enter`** 保存。
 
+| 1. 扫描并选择遥控器 | 2. 已连接，等待按键 | 3. 为按钮命名 |
+| :---: | :---: | :---: |
+| <img src="../assets/screenshots/learn-1-scan.png" alt="学习模式 - 扫描设备" width="250" /> | <img src="../assets/screenshots/learn-2-paired.png" alt="学习模式 - 已连接等待按键" width="250" /> | <img src="../assets/screenshots/learn-3-rename.png" alt="学习模式 - 输入按钮名称" width="250" /> |
+
+| 4. 绑定 Cardputer 按键 | 5. 学习完成（按 `Fn+S` 保存） |
+| :---: | :---: |
+| <img src="../assets/screenshots/learn-4-mapping.png" alt="学习模式 - 绑定键盘按键" width="250" /> | <img src="../assets/screenshots/learn-5-learned.png" alt="学习模式 - 学习成功" width="250" /> |
+
 ### 2. 模拟遥控器并与电视配对（模式 2：Emulate Remote）
 1. 在主页按 **`2`**（或选中 **2. Emulate Remote**）。
 2. 选择已保存的配置文件（`[SD]` 或 `[FL]`，或内置 **Standard HID Fallback**），按 **`Enter`** 启动模拟。
@@ -106,6 +118,10 @@ pio device monitor -b 115200
 4. 当屏幕状态栏显示 **`PAIRED`**（`Connected & Paired`）后，即可在 **`[KEYS]`** 模式下直接按键遥控，或按 **`OPT`** 切换到 **`[LIST]`** 列表模式按回车触发任意按键。
 
 > **小提示：** 在配置文件列表界面直接按 **`Tab`**，无需启动蓝牙广播即可离线修改绑定键位、重命名或调整按钮顺序。
+
+| 等待配对（`PAIRING`） | 已连接并正常遥控（`PAIRED`） |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-1-not-paired.png" alt="模拟模式 - 等待配对" width="250" /> | <img src="../assets/screenshots/emulate-2-paired.png" alt="模拟模式 - 已连接并配对" width="250" /> |
 
 ### 3. 在 microSD 与内置 Flash 之间移动配置
 - 插入 SD 卡时，新学习的配置默认保存到 **microSD 卡**；未插卡时默认保存到 **内置 Flash**。
@@ -122,6 +138,10 @@ pio device monitor -b 115200
   - **Forget ALL Devices：** 清除所有保存的 SYBR 蓝牙配对记录。
   - **Move to Flash / Move to microSD：** 在内置 Flash 与 SD 卡间移动当前配置。
 - 在配置文件列表界面按 **`S`**，可在 **按字母 A–Z** 与 **按最近修改（Last Changed）** 之间切换排序。
+
+| 操作菜单：重映射、重命名、排序 | 操作菜单：解绑、新 MAC、迁移存储 |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-3-menu-1.png" alt="操作菜单 - 重映射、改名与排序" width="250" /> | <img src="../assets/screenshots/emulate-4-menu-2.png" alt="操作菜单 - 解绑、更换 MAC 与迁移" width="250" /> |
 
 ---
 

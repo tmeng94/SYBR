@@ -14,6 +14,10 @@
 
 Learn buttons directly from real Bluetooth TV and streaming remotes (Android TV, Google TV / Chromecast, Fire TV, ONN, BLE presentation clickers, etc.), bind them to any key on the Cardputer ADV keyboard, and emulate multiple independent remotes — each isolated with its own per-profile BLE identity so your TV sticks never fight over the same Cardputer.
 
+<p align="center">
+  <img src="assets/screenshots/home.png" alt="SYBR Home Screen" width="320" />
+</p>
+
 ---
 
 ## Key Features
@@ -102,6 +106,14 @@ pio device monitor -b 115200
    - Repeat for every button you want to clone.
 6. Press **`Fn + S`** to save the remote profile. Give it a name (e.g., `LivingRoomTV`) and press **`Enter`**.
 
+| 1. Scan & Select Remote | 2. Connected & Waiting | 3. Name Button |
+| :---: | :---: | :---: |
+| <img src="assets/screenshots/learn-1-scan.png" alt="Learn Mode - Scan Devices" width="250" /> | <img src="assets/screenshots/learn-2-paired.png" alt="Learn Mode - Connected and Waiting" width="250" /> | <img src="assets/screenshots/learn-3-rename.png" alt="Learn Mode - Name Button" width="250" /> |
+
+| 4. Bind Cardputer Key | 5. Button Learned (`Fn+S` to Save) |
+| :---: | :---: |
+| <img src="assets/screenshots/learn-4-mapping.png" alt="Learn Mode - Bind Cardputer Key" width="250" /> | <img src="assets/screenshots/learn-5-learned.png" alt="Learn Mode - Button Learned" width="250" /> |
+
 ### 2. Emulate a Remote & Pair with Your TV / Device (Mode 2)
 1. On the home screen, press **`2`** (or select **2. Emulate Remote**).
 2. Choose your saved profile (`[SD]` or `[FL]`, or **Standard HID Fallback**) and press **`Enter`**.
@@ -109,6 +121,10 @@ pio device monitor -b 115200
 4. Once status shows **`PAIRED`** (`Connected & Paired`), press bound keys in **`[KEYS]`** mode or press **`OPT`** to switch to **`[LIST]`** mode and send any button with **`Enter`**.
 
 > **Tip:** Press **`Tab`** on the Profile List screen to edit a saved profile offline (Remap keys, Rename buttons, Reorder buttons, Move between SD & Flash) before starting Bluetooth.
+
+| Ready to Pair (`PAIRING`) | Connected & Sending Keys (`PAIRED`) |
+| :---: | :---: |
+| <img src="assets/screenshots/emulate-1-not-paired.png" alt="Emulate Mode - Ready to Pair" width="250" /> | <img src="assets/screenshots/emulate-2-paired.png" alt="Emulate Mode - Connected and Paired" width="250" /> |
 
 ### 3. Move Profiles Between microSD and Built-in Flash
 - New profiles automatically save to **microSD** when a card is inserted, or to **built-in Flash** when no card is inserted.
@@ -125,6 +141,10 @@ pio device monitor -b 115200
   - **Forget ALL Devices** (clears all saved SYBR pairings).
   - **Move to Flash / Move to microSD**.
 - On the Profile List screen, press **`S`** to toggle between **A–Z** and **Last Changed** sorting.
+
+| Actions Menu: Remap, Rename, Sort | Actions Menu: Unpair, New MAC, Move Storage |
+| :---: | :---: |
+| <img src="assets/screenshots/emulate-3-menu-1.png" alt="Actions Menu - Remap, Rename, Reorder, Sort" width="250" /> | <img src="assets/screenshots/emulate-4-menu-2.png" alt="Actions Menu - Unpair, New MAC, Move to Flash, Help" width="250" /> |
 
 ### 5. Sharing Remote Profiles Safely
 All saved remotes live in `/sybr/remotes/<name>.json`. These JSON files contain only remote button layouts — **no MAC addresses and no pairing keys**. You can share `.json` files freely with friends; each Cardputer ADV creates its own private Bluetooth address automatically.

@@ -14,6 +14,10 @@
 
 市販の Bluetooth テレビ／ストリーミング端末用リモコン（Android TV、Google TV / Chromecast、Fire TV、ONN、Bluetooth プレゼンター等）から直接ボタン信号を学習し、Cardputer ADV の任意のキーに割り当てることができます。さらに、プロファイルごとに独立した BLE アドレスを持つため、複数の機器を混信なく切り替えられます。
 
+<p align="center">
+  <img src="../assets/screenshots/home.png" alt="SYBR ホーム画面" width="320" />
+</p>
+
 ---
 
 ## 主な機能
@@ -99,6 +103,14 @@ pio device monitor -b 115200
    - 必要なボタン数だけ繰り返します。
 6. 最後に **`Fn + S`** を押し、プロファイル名（例：`LivingRoomTV`）を入力して **`Enter`** で保存します。
 
+| 1. スキャン＆リモコン選択 | 2. 接続完了・入力待機 | 3. ボタン名を入力 |
+| :---: | :---: | :---: |
+| <img src="../assets/screenshots/learn-1-scan.png" alt="学習モード - デバイススキャン" width="250" /> | <img src="../assets/screenshots/learn-2-paired.png" alt="学習モード - 接続済み待機画面" width="250" /> | <img src="../assets/screenshots/learn-3-rename.png" alt="学習モード - ボタン名入力" width="250" /> |
+
+| 4. Cardputer キー割り当て | 5. 学習完了（`Fn+S` で保存） |
+| :---: | :---: |
+| <img src="../assets/screenshots/learn-4-mapping.png" alt="学習モード - キー割り当て" width="250" /> | <img src="../assets/screenshots/learn-5-learned.png" alt="学習モード - 学習完了" width="250" /> |
+
 ### 2. リモコンとして動作・ペアリングする（モード 2：Emulate Remote）
 1. ホーム画面で **`2`**（または **2. Emulate Remote**）を選択します。
 2. 保存したプロファイル（`[SD]` / `[FL]`、または **Standard HID Fallback**）を選択し **`Enter`** を押します。
@@ -107,9 +119,17 @@ pio device monitor -b 115200
 
 > **ヒント：** プロファイル一覧画面で **`Tab`** を押すと、Bluetooth を開始せずにオフラインでキー割り当てや名前・並び順を編集できます。
 
+| ペアリング待機中（`PAIRING`） | 接続・ペアリング済み（`PAIRED`） |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-1-not-paired.png" alt="エミュレートモード - ペアリング待機" width="250" /> | <img src="../assets/screenshots/emulate-2-paired.png" alt="エミュレートモード - ペアリング済み" width="250" /> |
+
 ### 3. microSD と内蔵 Flash 間でプロファイルを移動する
 - microSD カード挿入時は新しいプロファイルが **SD カード** に、未挿入時は **内蔵 Flash** に保存されます。
 - 一覧画面でプロファイルを選んで **`m`** を押すか、**`Tab`** メニューから **Move to Flash / Move to microSD** を選ぶと、保存先を相互に移動できます（内蔵 Flash 側は 24 KB の安全空き容量を確保した上で移動するため、Cardputer-Adv Launcher 環境でも安心です）。
+
+| アクションメニュー：再割り当て・名前・並び替え | アクションメニュー：解除・MAC 更新・移動 |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-3-menu-1.png" alt="アクションメニュー - キー再割り当て・名前変更・並び替え" width="250" /> | <img src="../assets/screenshots/emulate-4-menu-2.png" alt="アクションメニュー - ペアリング解除・MAC 更新・Flash 移動" width="250" /> |
 
 ---
 

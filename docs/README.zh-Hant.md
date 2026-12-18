@@ -14,6 +14,10 @@
 
 您可以直接擷取實體藍牙電視／串流盒遙控器（Android TV、Google TV / Chromecast、Fire TV、ONN 以及藍牙遙控器等）的按鍵訊號，綁定至 Cardputer ADV 鍵盤上的任意按鍵，並透過每份設定檔專屬的獨立藍牙身分位址，在一台 Cardputer 上同時管理並切換多台互不干擾的藍牙裝置。
 
+<p align="center">
+  <img src="../assets/screenshots/home.png" alt="SYBR 主畫面" width="320" />
+</p>
+
 ---
 
 ## 主要特色
@@ -99,6 +103,14 @@ pio device monitor -b 115200
    - 重複以上步驟學習所有常用按鍵。
 6. 按下 **`Fn + S`** 儲存設定檔，輸入名稱（如 `LivingRoomTV`）後按 **`Enter`**。
 
+| 1. 掃描並選擇遙控器 | 2. 已連線，等待按鍵 | 3. 為按鍵命名 |
+| :---: | :---: | :---: |
+| <img src="../assets/screenshots/learn-1-scan.png" alt="學習模式 - 掃描裝置" width="250" /> | <img src="../assets/screenshots/learn-2-paired.png" alt="學習模式 - 已連線等待按鍵" width="250" /> | <img src="../assets/screenshots/learn-3-rename.png" alt="學習模式 - 輸入按鍵名稱" width="250" /> |
+
+| 4. 綁定 Cardputer 按鍵 | 5. 學習完成（按 `Fn+S` 儲存） |
+| :---: | :---: |
+| <img src="../assets/screenshots/learn-4-mapping.png" alt="學習模式 - 綁定鍵盤按鍵" width="250" /> | <img src="../assets/screenshots/learn-5-learned.png" alt="學習模式 - 學習成功" width="250" /> |
+
 ### 2. 模擬遙控器並與電視配對（模式 2：Emulate Remote）
 1. 在首頁按下 **`2`**（或選擇 **2. Emulate Remote**）。
 2. 選擇已儲存的設定檔（`[SD]` 或 `[FL]`，或 **Standard HID Fallback**）並按 **`Enter`**。
@@ -107,9 +119,17 @@ pio device monitor -b 115200
 
 > **小提示：** 在設定檔列表畫面按下 **`Tab`**，不須開啟藍牙廣播即可離線調整鍵位綁定、重新命名或移動按鍵順序。
 
+| 等待配對（`PAIRING`） | 已連線並遙控中（`PAIRED`） |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-1-not-paired.png" alt="模擬模式 - 等待配對" width="250" /> | <img src="../assets/screenshots/emulate-2-paired.png" alt="模擬模式 - 已連線並配對" width="250" /> |
+
 ### 3. 在 microSD 與內建 Flash 之間搬移設定檔
 - 有插入 microSD 卡時，新增的設定檔預設存於 **microSD**；未插卡時則存於 **內建 Flash**。
 - 在設定檔列表選中任意設定檔按下 **`m`**（或在 **`Tab`** 操作選單選擇 **Move to Flash / Move to microSD**），即可在兩個儲存區之間安全搬移。搬入內建 Flash 時會自動保留 24 KB 安全餘裕，確保在 Cardputer-Adv Launcher 下也能安全運作。
+
+| 操作選單：重對應、改名、排序 | 操作選單：解配、新 MAC、搬移儲存 |
+| :---: | :---: |
+| <img src="../assets/screenshots/emulate-3-menu-1.png" alt="操作選單 - 重新對應、改名與排序" width="250" /> | <img src="../assets/screenshots/emulate-4-menu-2.png" alt="操作選單 - 解除配對、更換 MAC 與搬移" width="250" /> |
 
 ---
 
