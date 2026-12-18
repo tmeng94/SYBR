@@ -216,6 +216,7 @@ void EmulateController::start(UiManager& ui, StorageManager& storage) {
     m_state         = State::SELECT_PROFILE;
     m_sortMode      = storage.getRemoteSortMode();
     m_profileSelIdx = 0;
+    m_listNotice    = "";
     refreshProfileList(storage);
     ui.resetInputEdgeState();
     renderProfileList(ui, storage);
@@ -248,14 +249,22 @@ void EmulateController::renderProfileList(UiManager& ui, StorageManager& storage
     for (const auto& sum : m_profiles) {
         ListItem item;
         item.label      = sum.profileName;
-        item.tag        = String(sum.buttonCount) + "btn [" + storage.backendTag() + "]";
+        item.tag        = String(sum.buttonCount) + "b [" + StorageManager::locationTag(sum.location) + "]";
         item.labelColor = UiManager::kTextWhite;
-        item.tagColor   = UiManager::kTextMuted;
+        item.tagColor   = (sum.location == StorageLocation::SD) ? UiManager::kTextCyan : UiManager::kTextYellow;
         items.push_back(item);
     }
 
-    ui.drawList(items, m_profileSelIdx, 21, 6);
-    ui.drawHintBar("Ent:Run s:Sort Tab:Edit Esc:Menu");
+    const int maxRows = m_listNotice.isEmpty() ? 6 : 5;
+    ui.drawList(items, m_profileSelIdx, 21, maxRows);
+    if (!m_listNotice.isEmpty()) {
+        auto& c = ui.canvas();
+        c.fillRect(0, 105, UiManager::kWidth, 13, 0x1322);
+        c.setTextSize(1);
+        c.setTextColor(UiManager::kTextGreen, 0x1322);
+        c.drawString(UiManager::truncateText(m_listNotice, 38), 5, 108);
+    }
+    ui.drawHintBar("Ent:Run m:Move Tab:Edit s:Sort");
     ui.present();
 }
 
@@ -639,11 +648,11 @@ bool EmulateController::saveActiveProfile(StorageManager& storage) {
         return true;
     }
     String outPath;
-    if (storage.saveProfileToStem(m_loadedFileStem, m_profile, outPath)) {
-        m_statusNote = "Saved to " + String(storage.backendName());
+    if (storage.saveProfileToStem(m_loadedFileStem, m_loadedLocation, m_profile, outPath)) {
+        m_statusNote = "Saved to " + String(StorageManager::locationName(m_loadedLocation));
         return true;
     }
-    m_statusNote = "Save failed!";
+    m_statusNote = "Save failed (low space?)";
     return false;
 }
 
@@ -726,7 +735,7 @@ void EmulateController::clearAllBleBonds(UiManager& ui, StorageManager& storage)
     m_encrypted     = false;
     m_connected     = false;
     m_bondJustSaved = false;
-    m_statusNote    = "ALL BLE bonds cleared!";
+    m_statusNote    = "Forgot ALL paired devices!";
     if (NimBLEAdvertising* adv = NimBLEDevice::getAdvertising()) {
         adv->start();
     }
@@ -741,11 +750,9 @@ void EmulateController::renderEmulatingOrEdit(UiManager& ui, float bondHoldProgr
     } else {
         String bleTag;
         if (!m_connected) {
-            bleTag = m_profileBonded ? "ADV(BOND)" : "ADV";
-        } else if (m_encrypted) {
-            bleTag = m_profileBonded ? "ENC+BOND" : "ENC";
+            bleTag = m_profileBonded ? "READY" : "PAIRING";
         } else if (m_profileBonded) {
-            bleTag = "CONN+BOND";
+            bleTag = "PAIRED";
         } else {
             bleTag = "CONN";
         }
@@ -759,17 +766,15 @@ void EmulateController::renderEmulatingOrEdit(UiManager& ui, float bondHoldProgr
 
     if (!live) {
         c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
-        c.drawString("Offline Editor (auto-saves)", 5, 21);
+        c.drawString("Offline Edit [" + String(StorageManager::locationName(m_loadedLocation)) + "]", 5, 21);
         c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
         c.drawString("MAC: " + StorageManager::formatMac(m_activeMac), 5, 32);
     } else {
         String statusText;
         if (m_connected) {
-            statusText = "Connected";
-            statusText += m_profileBonded ? " | Bonded" : " | Unbonded";
-            statusText += m_encrypted ? " | Enc" : " | Plain";
+            statusText = m_profileBonded ? "Connected & Paired" : "Connected (Pairing...)";
         } else {
-            statusText = "MAC: " + StorageManager::formatMac(m_activeMac);
+            statusText = (m_profileBonded ? "Paired | " : "Not Paired | ") + StorageManager::formatMac(m_activeMac);
         }
         c.setTextColor(m_connected ? UiManager::kTextGreen : UiManager::kTextYellow, UiManager::kBg);
         c.drawString(UiManager::truncateText(statusText, 38), 5, 21);
@@ -822,7 +827,19 @@ void EmulateController::renderEmulatingOrEdit(UiManager& ui, float bondHoldProgr
     ui.present();
 }
 
-void EmulateController::openActionMenu(UiManager& ui, State returnTo) {
+void EmulateController::showNotice(UiManager&    ui,
+                                   State         returnTo,
+                                   const String& title,
+                                   const String& line1,
+                                   const String& line2,
+                                   uint16_t      barColor) {
+    m_noticeReturnState = returnTo;
+    m_state             = State::NOTICE_SCREEN;
+    ui.resetInputEdgeState();
+    ui.drawMessage(title, line1, line2, "", "Press any key to go back", barColor);
+}
+
+void EmulateController::openActionMenu(UiManager& ui, StorageManager& storage, State returnTo) {
     if (m_activeBtnIdx >= 0) {
         sendActiveRelease();
     }
@@ -830,10 +847,10 @@ void EmulateController::openActionMenu(UiManager& ui, State returnTo) {
     m_actionSelIdx = 0;
     m_state        = State::ACTION_MENU;
     ui.resetInputEdgeState();
-    renderActionMenu(ui);
+    renderActionMenu(ui, storage);
 }
 
-void EmulateController::renderActionMenu(UiManager& ui) {
+void EmulateController::renderActionMenu(UiManager& ui, StorageManager& storage) {
     const String btnName = m_profile.buttons.empty() ? String("(none)") : m_profile.buttons[m_btnSelIdx].name;
     ui.beginFrame("Actions: " + btnName, StorageManager::formatMac(m_activeMac).substring(9), UiManager::kAccentTeal);
 
@@ -849,9 +866,16 @@ void EmulateController::renderActionMenu(UiManager& ui) {
     if (isLiveBle()) {
         items.push_back({"Unpair This Profile", "", UiManager::kTextOrange, UiManager::kTextOrange});
         items.push_back({"New MAC & Unpair", "", UiManager::kTextYellow, UiManager::kTextYellow});
-        items.push_back({"Clear ALL BLE Bonds", "", UiManager::kTextRed, UiManager::kTextRed});
+        items.push_back({"Forget ALL Devices", "", UiManager::kTextRed, UiManager::kTextRed});
     } else {
         items.push_back({"New Profile MAC", "", UiManager::kTextYellow, UiManager::kTextYellow});
+    }
+    if (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty()) {
+        if (m_loadedLocation == StorageLocation::SD) {
+            items.push_back({"Move to Flash", String(storage.flashFreeBytes() / 1024) + "KB", UiManager::kTextGreen, UiManager::kTextCyan});
+        } else {
+            items.push_back({"Move to microSD", storage.hasSd() ? "SD" : "No SD", UiManager::kTextGreen, UiManager::kTextCyan});
+        }
     }
     items.push_back({"Controls & Help", "", UiManager::kTextCyan, UiManager::kTextCyan});
 
@@ -889,10 +913,10 @@ void EmulateController::renderMoveButton(UiManager& ui) {
 void EmulateController::renderHelpScreen(UiManager& ui) {
     std::vector<String> lines = {
         "OPT       : Toggle [KEYS]/[LIST] mode",
-        "Tab/Fn+Tab: Actions (Remap/Rename/MAC)",
-        "Up/Dn(; .): Scroll list / Move button",
+        "Tab/Fn+Tab: Actions (Remap/Move/MAC)",
+        "Up/Dn(; .): Wrap-scroll / Move button",
         "Fn+Bksp 3s: Unpair this profile only",
-        "Fn+Esc (`): Back | Fn+P: Screenshot",
+        "Fn+Esc (`): Exit to profile list",
         "Aa / Tab  : Shift / CAPS in text box",
     };
     ui.drawHelpScreen("SYBR Controls", lines, "Press any key to return", UiManager::kAccentTeal);
@@ -912,24 +936,53 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 return false;
             }
             if (snap.isJustPressed(3, 2)) {  // 's' toggles A-Z / Last Changed
-                m_sortMode = (m_sortMode == RemoteSortMode::ALPHABETICAL) ? RemoteSortMode::LAST_CHANGED
-                                                                          : RemoteSortMode::ALPHABETICAL;
+                m_listNotice = "";
+                m_sortMode   = (m_sortMode == RemoteSortMode::ALPHABETICAL) ? RemoteSortMode::LAST_CHANGED
+                                                                            : RemoteSortMode::ALPHABETICAL;
                 storage.setRemoteSortMode(m_sortMode);
                 refreshProfileList(storage);
                 renderProfileList(ui, storage);
                 break;
             }
             const int totalItems = 1 + static_cast<int>(m_profiles.size());
-            if (snap.navUp() && m_profileSelIdx > 0) {
-                m_profileSelIdx--;
+            if (snap.navUp() && totalItems > 0) {
+                m_listNotice    = "";
+                m_profileSelIdx = (m_profileSelIdx > 0) ? (m_profileSelIdx - 1) : (totalItems - 1);
                 renderProfileList(ui, storage);
-            } else if (snap.navDown() && m_profileSelIdx < totalItems - 1) {
-                m_profileSelIdx++;
+            } else if (snap.navDown() && totalItems > 0) {
+                m_listNotice    = "";
+                m_profileSelIdx = (m_profileSelIdx + 1 < totalItems) ? (m_profileSelIdx + 1) : 0;
                 renderProfileList(ui, storage);
+            } else if (snap.isJustPressed(9, 3)) {  // 'm' moves profile between SD and Flash
+                if (m_profileSelIdx >= 1) {
+                    const RemoteSummary&  sum       = m_profiles[m_profileSelIdx - 1];
+                    const StorageLocation targetLoc =
+                        (sum.location == StorageLocation::SD) ? StorageLocation::FLASH : StorageLocation::SD;
+                    const String movedStem = sum.fileStem;
+                    const String movedName = sum.profileName;
+                    String       msg;
+                    if (storage.moveProfile(movedStem, sum.location, targetLoc, msg)) {
+                        refreshProfileList(storage);
+                        for (int i = 0; i < static_cast<int>(m_profiles.size()); ++i) {
+                            if (m_profiles[i].fileStem == movedStem && m_profiles[i].location == targetLoc) {
+                                m_profileSelIdx = i + 1;
+                                break;
+                            }
+                        }
+                        m_listNotice = msg;
+                        renderProfileList(ui, storage);
+                    } else {
+                        showNotice(ui, State::SELECT_PROFILE, "Move Failed", movedName, msg, UiManager::kTextRed);
+                    }
+                } else {
+                    m_listNotice = "Built-in profile cannot be moved";
+                    renderProfileList(ui, storage);
+                }
             } else if (snap.justTab) {
                 if (m_profileSelIdx >= 1) {
                     m_loadedFileStem = m_profiles[m_profileSelIdx - 1].fileStem;
-                    if (storage.loadProfile(m_loadedFileStem, m_profile)) {
+                    m_loadedLocation = m_profiles[m_profileSelIdx - 1].location;
+                    if (storage.loadProfile(m_loadedFileStem, m_loadedLocation, m_profile)) {
                         m_activeMac  = storage.getOrCreateProfileMac(currentProfileKey());
                         m_state      = State::EDIT_BUTTONS;
                         m_btnSelIdx  = 0;
@@ -942,17 +995,17 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 if (m_profileSelIdx == 0) {
                     m_profile        = buildStandardHidFallbackProfile();
                     m_loadedFileStem = "";
+                    m_loadedLocation = StorageLocation::FLASH;
                 } else {
                     m_loadedFileStem = m_profiles[m_profileSelIdx - 1].fileStem;
-                    if (!storage.loadProfile(m_loadedFileStem, m_profile)) {
-                        ui.drawMessage("Load Error",
-                                       "Failed reading " + m_loadedFileStem + ".json",
-                                       "",
-                                       "",
-                                       "Press any key...",
-                                       UiManager::kTextRed);
-                        delay(1200);
-                        renderProfileList(ui, storage);
+                    m_loadedLocation = m_profiles[m_profileSelIdx - 1].location;
+                    if (!storage.loadProfile(m_loadedFileStem, m_loadedLocation, m_profile)) {
+                        showNotice(ui,
+                                   State::SELECT_PROFILE,
+                                   "Load Error",
+                                   "Failed reading " + m_loadedFileStem + ".json",
+                                   "",
+                                   UiManager::kTextRed);
                         return true;
                     }
                 }
@@ -974,14 +1027,15 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 renderProfileList(ui, storage);
                 return true;
             }
-            if (snap.navUp() && m_btnSelIdx > 0) {
-                m_btnSelIdx--;
+            const int btnCount = static_cast<int>(m_profile.buttons.size());
+            if (snap.navUp() && btnCount > 0) {
+                m_btnSelIdx = (m_btnSelIdx > 0) ? (m_btnSelIdx - 1) : (btnCount - 1);
                 renderEmulatingOrEdit(ui);
-            } else if (snap.navDown() && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
-                m_btnSelIdx++;
+            } else if (snap.navDown() && btnCount > 0) {
+                m_btnSelIdx = (m_btnSelIdx + 1 < btnCount) ? (m_btnSelIdx + 1) : 0;
                 renderEmulatingOrEdit(ui);
             } else if (snap.justTab || snap.navEnter()) {
-                openActionMenu(ui, State::EDIT_BUTTONS);
+                openActionMenu(ui, storage, State::EDIT_BUTTONS);
             }
             break;
         }
@@ -1025,7 +1079,7 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
 
             const bool tabBound = (findBoundButton(0, 1, false) >= 0);
             if ((snap.fn && snap.justTab) || (snap.justTab && (m_listMode || !tabBound))) {
-                openActionMenu(ui, State::EMULATING);
+                openActionMenu(ui, storage, State::EMULATING);
                 return true;
             }
 
@@ -1036,21 +1090,22 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 m_lastUiMs = now;
             }
 
-            bool needRedraw = false;
+            bool      needRedraw = false;
+            const int btnCount   = static_cast<int>(m_profile.buttons.size());
             for (const auto& kc : snap.justPressed) {
                 if (UiManager::isModifierCoord(kc.x, kc.y)) {
                     continue;
                 }
 
-                if (m_listMode) {
-                    if (kc.x == 11 && kc.y == 2 && m_btnSelIdx > 0) {
-                        m_btnSelIdx--;
-                        needRedraw = true;
+                if (m_listMode && btnCount > 0) {
+                    if (kc.x == 11 && kc.y == 2) {
+                        m_btnSelIdx = (m_btnSelIdx > 0) ? (m_btnSelIdx - 1) : (btnCount - 1);
+                        needRedraw  = true;
                         continue;
                     }
-                    if (kc.x == 11 && kc.y == 3 && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
-                        m_btnSelIdx++;
-                        needRedraw = true;
+                    if (kc.x == 11 && kc.y == 3) {
+                        m_btnSelIdx = (m_btnSelIdx + 1 < btnCount) ? (m_btnSelIdx + 1) : 0;
+                        needRedraw  = true;
                         continue;
                     }
                     if (kc.x == 13 && kc.y == 2) {
@@ -1066,14 +1121,13 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     m_statusNote = "";
                     sendButtonPress(boundIdx, kc);
                     needRedraw = true;
-                } else if (!m_listMode) {
-                    if (kc.x == 11 && kc.y == 2 && m_btnSelIdx > 0) {
-                        m_btnSelIdx--;
-                        needRedraw = true;
-                    } else if (kc.x == 11 && kc.y == 3 &&
-                               m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
-                        m_btnSelIdx++;
-                        needRedraw = true;
+                } else if (!m_listMode && btnCount > 0) {
+                    if (kc.x == 11 && kc.y == 2) {
+                        m_btnSelIdx = (m_btnSelIdx > 0) ? (m_btnSelIdx - 1) : (btnCount - 1);
+                        needRedraw  = true;
+                    } else if (kc.x == 11 && kc.y == 3) {
+                        m_btnSelIdx = (m_btnSelIdx + 1 < btnCount) ? (m_btnSelIdx + 1) : 0;
+                        needRedraw  = true;
                     } else if (kc.x == 13 && kc.y == 2) {
                         m_statusNote = "";
                         sendButtonPress(m_btnSelIdx, kc);
@@ -1100,19 +1154,22 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
 
             const bool hasButtons  = !m_profile.buttons.empty();
             const bool live        = isLiveBle();
+            const bool canMoveLoc  = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
             const int  baseIdx     = hasButtons ? 5 : 0;
             const int  unpairIdx   = live ? baseIdx : -1;
             const int  newMacIdx   = live ? (baseIdx + 1) : baseIdx;
             const int  clearAllIdx = live ? (baseIdx + 2) : -1;
-            const int  helpIdx     = newMacIdx + (live ? 2 : 1);
+            const int  afterSecIdx = newMacIdx + (live ? 2 : 1);
+            const int  moveIdx     = canMoveLoc ? afterSecIdx : -1;
+            const int  helpIdx     = afterSecIdx + (canMoveLoc ? 1 : 0);
             const int  totalAction = helpIdx + 1;
 
-            if (snap.navUp() && m_actionSelIdx > 0) {
-                m_actionSelIdx--;
-                renderActionMenu(ui);
-            } else if (snap.navDown() && m_actionSelIdx < totalAction - 1) {
-                m_actionSelIdx++;
-                renderActionMenu(ui);
+            if (snap.navUp() && totalAction > 0) {
+                m_actionSelIdx = (m_actionSelIdx > 0) ? (m_actionSelIdx - 1) : (totalAction - 1);
+                renderActionMenu(ui, storage);
+            } else if (snap.navDown() && totalAction > 0) {
+                m_actionSelIdx = (m_actionSelIdx + 1 < totalAction) ? (m_actionSelIdx + 1) : 0;
+                renderActionMenu(ui, storage);
             } else if (snap.navEnter()) {
                 if (hasButtons && m_actionSelIdx == 0) {
                     m_waitKeyRelease = true;
@@ -1201,6 +1258,24 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     m_state = State::EMULATING;
                     ui.resetInputEdgeState();
                     renderEmulatingOrEdit(ui);
+                } else if (canMoveLoc && m_actionSelIdx == moveIdx) {
+                    const StorageLocation targetLoc =
+                        (m_loadedLocation == StorageLocation::SD) ? StorageLocation::FLASH : StorageLocation::SD;
+                    String msg;
+                    if (storage.moveProfile(m_loadedFileStem, m_loadedLocation, targetLoc, msg)) {
+                        m_loadedLocation = targetLoc;
+                        m_statusNote     = msg;
+                        m_state          = m_returnState;
+                        ui.resetInputEdgeState();
+                        renderEmulatingOrEdit(ui);
+                    } else {
+                        showNotice(ui,
+                                   State::ACTION_MENU,
+                                   "Move Failed",
+                                   m_profile.profileName,
+                                   msg,
+                                   UiManager::kTextRed);
+                    }
                 } else if (m_actionSelIdx == helpIdx) {
                     m_state = State::HELP_SCREEN;
                     renderHelpScreen(ui);
@@ -1316,13 +1391,24 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
         }
 
         case State::MOVE_BUTTON: {
-            if (snap.navUp() && m_btnSelIdx > 0) {
-                std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx - 1]);
-                m_btnSelIdx--;
+            const int btnCount = static_cast<int>(m_profile.buttons.size());
+            if (snap.navUp() && btnCount > 1) {
+                if (m_btnSelIdx > 0) {
+                    std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx - 1]);
+                    m_btnSelIdx--;
+                } else {
+                    std::rotate(m_profile.buttons.begin(), m_profile.buttons.begin() + 1, m_profile.buttons.end());
+                    m_btnSelIdx = btnCount - 1;
+                }
                 renderMoveButton(ui);
-            } else if (snap.navDown() && m_btnSelIdx < static_cast<int>(m_profile.buttons.size()) - 1) {
-                std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx + 1]);
-                m_btnSelIdx++;
+            } else if (snap.navDown() && btnCount > 1) {
+                if (m_btnSelIdx < btnCount - 1) {
+                    std::swap(m_profile.buttons[m_btnSelIdx], m_profile.buttons[m_btnSelIdx + 1]);
+                    m_btnSelIdx++;
+                } else {
+                    std::rotate(m_profile.buttons.begin(), m_profile.buttons.end() - 1, m_profile.buttons.end());
+                    m_btnSelIdx = 0;
+                }
                 renderMoveButton(ui);
             } else if (snap.navEnter() || snap.navBack() || snap.navFnEsc()) {
                 saveActiveProfile(storage);
@@ -1338,6 +1424,22 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 m_state = m_returnState;
                 ui.resetInputEdgeState();
                 renderEmulatingOrEdit(ui);
+            }
+            break;
+        }
+
+        case State::NOTICE_SCREEN: {
+            if (!snap.justPressed.empty()) {
+                m_state = m_noticeReturnState;
+                ui.resetInputEdgeState();
+                if (m_state == State::SELECT_PROFILE) {
+                    refreshProfileList(storage);
+                    renderProfileList(ui, storage);
+                } else if (m_state == State::ACTION_MENU) {
+                    renderActionMenu(ui, storage);
+                } else {
+                    renderEmulatingOrEdit(ui);
+                }
             }
             break;
         }

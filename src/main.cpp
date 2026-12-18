@@ -17,21 +17,41 @@ EmulateController g_emulate;
 AppMode  g_mode           = AppMode::MAIN_MENU;
 int      g_menuIdx        = 0;
 size_t   g_savedCount     = 0;
+size_t   g_sdCount        = 0;
+size_t   g_flashCount     = 0;
 String   g_btMacStr;
 uint32_t g_lastMenuUiMs   = 0;
 bool     g_prevSerialOpen = false;
 
+void refreshProfileCounts() {
+    const auto all = g_storage.listRemoteSummaries(RemoteSortMode::ALPHABETICAL);
+    g_savedCount   = all.size();
+    g_sdCount      = 0;
+    g_flashCount   = 0;
+    for (const auto& s : all) {
+        if (s.location == StorageLocation::SD) {
+            g_sdCount++;
+        } else {
+            g_flashCount++;
+        }
+    }
+}
+
 void printStartupDiagnostics() {
     Serial.println();
-    Serial.println("=== SYBR v1.0 (Save Your Bluetooth Remotes) ===");
+    Serial.printf("=== SYBR %s (Save Your Bluetooth Remotes) ===\n", kAppVersion);
     Serial.printf("[UI] Display: %dx%d (rotation=%d)\n",
                   static_cast<int>(M5Cardputer.Display.width()),
                   static_cast<int>(M5Cardputer.Display.height()),
                   static_cast<int>(M5Cardputer.Display.getRotation()));
-    Serial.printf("[STORAGE] Active backend: %s\n", g_storage.backendName());
-    Serial.printf("[MAIN] BT MAC=%s | Saved profiles=%u\n",
+    Serial.printf("[STORAGE] Default save target: %s | Flash free=%u KB\n",
+                  g_storage.backendName(),
+                  static_cast<unsigned>(g_storage.flashFreeBytes() / 1024));
+    Serial.printf("[MAIN] BT MAC=%s | Saved profiles=%u (SD=%u, Flash=%u)\n",
                   g_btMacStr.c_str(),
-                  static_cast<unsigned>(g_savedCount));
+                  static_cast<unsigned>(g_savedCount),
+                  static_cast<unsigned>(g_sdCount),
+                  static_cast<unsigned>(g_flashCount));
 }
 
 String readBtMacString() {
@@ -54,7 +74,7 @@ int getBatteryPct() {
 
 void renderMainMenu() {
     const String badge = String("[") + g_storage.backendTag() + "] " + String(getBatteryPct()) + "%";
-    g_ui.beginFrame("SYBR  BLE HID", badge, UiManager::kBarBg);
+    g_ui.beginFrame(String("SYBR ") + kAppVersion, badge, UiManager::kBarBg);
 
     auto& c = g_ui.canvas();
     c.setTextSize(1);
@@ -62,7 +82,15 @@ void renderMainMenu() {
     c.drawString("MAC: " + g_btMacStr, 6, 23);
 
     c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
-    c.drawString("Storage: " + String(g_storage.backendName()) + " | Saved: " + String(g_savedCount), 6, 35);
+    String storageLine;
+    if (g_storage.hasSd()) {
+        storageLine = "Saved: " + String(g_savedCount) + " (SD:" + String(g_sdCount) +
+                      " Flash:" + String(g_flashCount) + ")";
+    } else {
+        storageLine = "Flash: " + String(g_flashCount) + " saved (" +
+                      String(g_storage.flashFreeBytes() / 1024) + "KB free)";
+    }
+    c.drawString(UiManager::truncateText(storageLine, 38), 6, 35);
 
     c.drawFastHLine(0, 47, UiManager::kWidth, 0x39E7);
 
@@ -73,7 +101,7 @@ void renderMainMenu() {
     g_ui.drawList(items, g_menuIdx, 54, 2);
 
     c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
-    c.drawString("Save Your Bluetooth Remotes (Fn+P:Shot)", 4, 98);
+    c.drawString("Save Your Bluetooth Remotes", 6, 98);
 
     g_ui.drawHintBar("Up/Dn:Select  Enter:Open  1/2:Quick");
     g_ui.present();
@@ -90,8 +118,8 @@ void enterEmulateMode() {
 }
 
 void returnToMainMenu() {
-    g_mode       = AppMode::MAIN_MENU;
-    g_savedCount = g_storage.listRemotes().size();
+    g_mode = AppMode::MAIN_MENU;
+    refreshProfileCounts();
     g_ui.resetInputEdgeState();
     renderMainMenu();
     g_lastMenuUiMs = millis();
@@ -109,13 +137,15 @@ void setup() {
     M5Cardputer.begin(cfg, true);
 
     Serial.println();
-    Serial.println("=== SYBR v1.0 (Save Your Bluetooth Remotes) ===");
+    Serial.printf("=== SYBR %s (Save Your Bluetooth Remotes) ===\n", kAppVersion);
 
     g_ui.begin();
     g_storage.begin();
+#ifdef SYBR_DEBUG_SCREENSHOT
     g_ui.setScreenshotTarget(g_storage.activeFsPtr(), g_storage.screenshotsDir());
-    g_btMacStr   = readBtMacString();
-    g_savedCount = g_storage.listRemotes().size();
+#endif
+    g_btMacStr = readBtMacString();
+    refreshProfileCounts();
 
     g_prevSerialOpen = static_cast<bool>(Serial);
     printStartupDiagnostics();
@@ -144,12 +174,12 @@ void loop() {
             const InputSnapshot snap = g_ui.pollInput();
             const uint32_t      now  = millis();
 
-            if (snap.navUp() && g_menuIdx > 0) {
-                g_menuIdx--;
+            if (snap.navUp()) {
+                g_menuIdx = (g_menuIdx > 0) ? (g_menuIdx - 1) : 1;
                 renderMainMenu();
                 g_lastMenuUiMs = now;
-            } else if (snap.navDown() && g_menuIdx < 1) {
-                g_menuIdx++;
+            } else if (snap.navDown()) {
+                g_menuIdx = (g_menuIdx < 1) ? (g_menuIdx + 1) : 0;
                 renderMainMenu();
                 g_lastMenuUiMs = now;
             } else if (snap.isJustPressed(1, 0)) {  // '1'

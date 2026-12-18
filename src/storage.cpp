@@ -17,7 +17,9 @@ constexpr int kSdCsPin   = 12;
 
 constexpr const char* kBaseDir          = "/sybr";
 constexpr const char* kRemotesDir       = "/sybr/remotes";
+#ifdef SYBR_DEBUG_SCREENSHOT
 constexpr const char* kScreenshotsDir   = "/sybr/screenshots";
+#endif
 constexpr const char* kLegacyRemotesDir = "/remotebox/remotes";
 constexpr const char* kPrefsNs          = "sybr";
 constexpr const char* kLegacyPrefsNs    = "remotebox";
@@ -45,6 +47,9 @@ std::array<uint8_t, 6> generateStaticRandomMac() {
     }
     return mac;
 }
+size_t aligned4k(size_t bytes) {
+    return ((bytes + 4095u) / 4096u) * 4096u;
+}
 }  // namespace
 
 bool StorageManager::begin() {
@@ -52,33 +57,71 @@ bool StorageManager::begin() {
     if (!m_littleFsOk) {
         Serial.println("[STORAGE] ERROR: LittleFS.begin(true) failed");
     } else {
-        Serial.printf("[STORAGE] LittleFS ready: total=%u, used=%u\n",
-                      static_cast<unsigned>(LittleFS.totalBytes()),
-                      static_cast<unsigned>(LittleFS.usedBytes()));
+        Serial.printf("[STORAGE] Flash (LittleFS) ready: total=%u, used=%u, free=%u\n",
+                      static_cast<unsigned>(flashTotalBytes()),
+                      static_cast<unsigned>(flashUsedBytes()),
+                      static_cast<unsigned>(flashFreeBytes()));
     }
 
     SPI.begin(kSdSckPin, kSdMisoPin, kSdMosiPin, kSdCsPin);
     if (SD.begin(kSdCsPin, SPI, 20000000) && SD.cardType() != CARD_NONE) {
         m_useSd = true;
-        Serial.printf("[STORAGE] Active: microSD (%llu MB)\n",
+        Serial.printf("[STORAGE] microSD ready (%llu MB)\n",
                       static_cast<unsigned long long>(SD.cardSize() / (1024ULL * 1024ULL)));
     } else {
         SD.end();
         m_useSd = false;
-        Serial.println("[STORAGE] No microSD detected; active: LittleFS");
+        Serial.println("[STORAGE] No microSD detected; default save target: Flash");
     }
 
-    if (!ensureDirs()) {
-        if (m_useSd && m_littleFsOk) {
-            Serial.println("[STORAGE] SD directory init failed; falling back to LittleFS");
-            m_useSd = false;
-            ensureDirs();
+    if (m_useSd && !ensureDirsOn(StorageLocation::SD)) {
+        Serial.println("[STORAGE] SD directory init failed; disabling SD");
+        SD.end();
+        m_useSd = false;
+    }
+
+    if (m_littleFsOk) {
+        if (LittleFS.exists(kRemotesDir) || flashFreeBytes() >= kFlashSafetyReserveBytes) {
+            ensureDirsOn(StorageLocation::FLASH);
+        } else {
+            Serial.printf("[STORAGE] Skipping Flash mkdir (low free space: %u B)\n",
+                          static_cast<unsigned>(flashFreeBytes()));
         }
     }
 
-    migrateLegacyRemotes();
+    if (m_useSd) {
+        migrateLegacyRemotesOn(StorageLocation::SD);
+    }
+    if (m_littleFsOk) {
+        migrateLegacyRemotesOn(StorageLocation::FLASH);
+    }
 
     return m_useSd || m_littleFsOk;
+}
+
+size_t StorageManager::flashTotalBytes() const {
+    return m_littleFsOk ? LittleFS.totalBytes() : 0;
+}
+
+size_t StorageManager::flashUsedBytes() const {
+    return m_littleFsOk ? LittleFS.usedBytes() : 0;
+}
+
+size_t StorageManager::flashFreeBytes() const {
+    if (!m_littleFsOk) {
+        return 0;
+    }
+    const size_t total = LittleFS.totalBytes();
+    const size_t used  = LittleFS.usedBytes();
+    return (total > used) ? (total - used) : 0;
+}
+
+const char* StorageManager::locationTag(StorageLocation loc) {
+    return (loc == StorageLocation::SD) ? "SD" : "FL";
+}
+
+const char* StorageManager::locationName(StorageLocation loc) {
+    return (loc == StorageLocation::SD) ? "microSD" : "Flash";
 }
 
 fs::FS* StorageManager::activeFsPtr() {
@@ -88,6 +131,13 @@ fs::FS* StorageManager::activeFsPtr() {
     return &activeFs();
 }
 
+fs::FS* StorageManager::fsFor(StorageLocation loc) {
+    if (loc == StorageLocation::SD) {
+        return m_useSd ? static_cast<fs::FS*>(&SD) : nullptr;
+    }
+    return m_littleFsOk ? static_cast<fs::FS*>(&LittleFS) : nullptr;
+}
+
 fs::FS& StorageManager::activeFs() {
     if (m_useSd) {
         return SD;
@@ -95,31 +145,51 @@ fs::FS& StorageManager::activeFs() {
     return LittleFS;
 }
 
-bool StorageManager::ensureDirs() {
-    fs::FS& fs = activeFs();
-    if (!fs.exists(kBaseDir) && !fs.mkdir(kBaseDir)) {
-        Serial.printf("[STORAGE] Failed mkdir %s\n", kBaseDir);
+bool StorageManager::checkFlashSpace(size_t payloadBytes, String& outErr) const {
+    if (!m_littleFsOk || flashTotalBytes() == 0) {
+        outErr = "Flash storage unavailable";
         return false;
     }
-    if (!fs.exists(kRemotesDir) && !fs.mkdir(kRemotesDir)) {
-        Serial.printf("[STORAGE] Failed mkdir %s\n", kRemotesDir);
+    if (payloadBytes > kMaxFlashProfileBytes) {
+        outErr = "Profile too large for Flash";
         return false;
     }
-    if (!fs.exists(kScreenshotsDir) && !fs.mkdir(kScreenshotsDir)) {
-        Serial.printf("[STORAGE] Failed mkdir %s\n", kScreenshotsDir);
+    const size_t freeB     = flashFreeBytes();
+    const size_t minNeeded = aligned4k(payloadBytes) + kFlashBlockOverheadBytes + kFlashSafetyReserveBytes;
+    if (freeB < minNeeded) {
+        outErr = "Flash low: " + String(freeB / 1024) + "KB free (need " + String((minNeeded + 1023) / 1024) + "KB)";
+        return false;
     }
     return true;
 }
 
-void StorageManager::migrateLegacyRemotes() {
-    if (!m_useSd && !m_littleFsOk) {
+bool StorageManager::ensureDirsOn(StorageLocation loc) {
+    fs::FS* fs = fsFor(loc);
+    if (!fs) {
+        return false;
+    }
+    if (!fs->exists(kBaseDir) && !fs->mkdir(kBaseDir)) {
+        Serial.printf("[STORAGE] Failed mkdir %s on %s\n", kBaseDir, locationName(loc));
+        return false;
+    }
+    if (!fs->exists(kRemotesDir) && !fs->mkdir(kRemotesDir)) {
+        Serial.printf("[STORAGE] Failed mkdir %s on %s\n", kRemotesDir, locationName(loc));
+        return false;
+    }
+#ifdef SYBR_DEBUG_SCREENSHOT
+    if (!fs->exists(kScreenshotsDir) && !fs->mkdir(kScreenshotsDir)) {
+        Serial.printf("[STORAGE] Failed mkdir %s on %s\n", kScreenshotsDir, locationName(loc));
+    }
+#endif
+    return true;
+}
+
+void StorageManager::migrateLegacyRemotesOn(StorageLocation loc) {
+    fs::FS* fs = fsFor(loc);
+    if (!fs || !fs->exists(kLegacyRemotesDir)) {
         return;
     }
-    fs::FS& fs = activeFs();
-    if (!fs.exists(kLegacyRemotesDir)) {
-        return;
-    }
-    File dir = fs.open(kLegacyRemotesDir);
+    File dir = fs->open(kLegacyRemotesDir);
     if (!dir || !dir.isDirectory()) {
         return;
     }
@@ -132,22 +202,33 @@ void StorageManager::migrateLegacyRemotes() {
             if (slash >= 0) {
                 fname = fname.substring(slash + 1);
             }
-            if (fname.endsWith(".json") || fname.endsWith(".JSON")) {
+            if ((fname.endsWith(".json") || fname.endsWith(".JSON")) && !fname.startsWith(".")) {
                 const String dstPath = String(kRemotesDir) + "/" + fname;
-                if (!fs.exists(dstPath)) {
-                    File dst = fs.open(dstPath, FILE_WRITE);
-                    if (dst) {
-                        uint8_t buf[512];
-                        while (entry.available()) {
-                            const size_t n = entry.read(buf, sizeof(buf));
-                            if (n == 0) break;
-                            dst.write(buf, n);
+                if (!fs->exists(dstPath)) {
+                    bool okToCopy = true;
+                    if (loc == StorageLocation::FLASH) {
+                        String spaceErr;
+                        okToCopy = checkFlashSpace(entry.size(), spaceErr);
+                        if (!okToCopy) {
+                            Serial.printf("[STORAGE] Skip Flash migrate %s: %s\n", fname.c_str(), spaceErr.c_str());
                         }
-                        dst.close();
-                        Serial.printf("[STORAGE] Migrated %s/%s -> %s\n",
-                                      kLegacyRemotesDir,
-                                      fname.c_str(),
-                                      dstPath.c_str());
+                    }
+                    if (okToCopy && ensureDirsOn(loc)) {
+                        File dst = fs->open(dstPath, FILE_WRITE);
+                        if (dst) {
+                            uint8_t buf[512];
+                            while (entry.available()) {
+                                const size_t n = entry.read(buf, sizeof(buf));
+                                if (n == 0) break;
+                                dst.write(buf, n);
+                            }
+                            dst.close();
+                            Serial.printf("[STORAGE] Migrated (%s) %s/%s -> %s\n",
+                                          locationTag(loc),
+                                          kLegacyRemotesDir,
+                                          fname.c_str(),
+                                          dstPath.c_str());
+                        }
                     }
                 }
             }
@@ -401,17 +482,14 @@ std::vector<String> StorageManager::listRemotes() {
     return names;
 }
 
-std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode sortMode) {
-    std::vector<RemoteSummary> list;
-    if (!m_useSd && !m_littleFsOk) {
-        return list;
+void StorageManager::collectRemotesFrom(StorageLocation loc, std::vector<RemoteSummary>& out) {
+    fs::FS* fs = fsFor(loc);
+    if (!fs || !fs->exists(kRemotesDir)) {
+        return;
     }
-    ensureDirs();
-
-    fs::FS& fs = activeFs();
-    File dir   = fs.open(kRemotesDir);
+    File dir = fs->open(kRemotesDir);
     if (!dir || !dir.isDirectory()) {
-        return list;
+        return;
     }
 
     File entry = dir.openNextFile();
@@ -422,10 +500,12 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
             if (slash >= 0) {
                 fname = fname.substring(slash + 1);
             }
-            if (fname.endsWith(".json") || fname.endsWith(".JSON")) {
+            if (!fname.startsWith(".") && (fname.endsWith(".json") || fname.endsWith(".JSON"))) {
                 RemoteSummary sum;
                 sum.fileStem = fname.substring(0, fname.length() - 5);
                 sum.mtime    = entry.getLastWrite();
+                sum.location = loc;
+                sum.fileSize = entry.size();
                 if (!sum.fileStem.isEmpty()) {
                     JsonDocument doc;
                     if (!deserializeJson(doc, entry)) {
@@ -435,7 +515,7 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
                     } else {
                         sum.profileName = sum.fileStem;
                     }
-                    list.push_back(sum);
+                    out.push_back(sum);
                 }
             }
         }
@@ -443,6 +523,17 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
         entry = dir.openNextFile();
     }
     dir.close();
+}
+
+std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode sortMode) {
+    std::vector<RemoteSummary> list;
+    if (m_useSd) {
+        ensureDirsOn(StorageLocation::SD);
+        collectRemotesFrom(StorageLocation::SD, list);
+    }
+    if (m_littleFsOk) {
+        collectRemotesFrom(StorageLocation::FLASH, list);
+    }
 
     auto cmpAlpha = [](const RemoteSummary& a, const RemoteSummary& b) {
         String al = a.profileName;
@@ -451,7 +542,9 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
         bl.toLowerCase();
         const int c = al.compareTo(bl);
         if (c != 0) return c < 0;
-        return a.fileStem.compareTo(b.fileStem) < 0;
+        const int sc = a.fileStem.compareTo(b.fileStem);
+        if (sc != 0) return sc < 0;
+        return static_cast<uint8_t>(a.location) > static_cast<uint8_t>(b.location);
     };
 
     if (sortMode == RemoteSortMode::LAST_CHANGED) {
@@ -472,19 +565,29 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
 }
 
 bool StorageManager::loadProfile(const String& fileStem, RemoteProfile& out) {
-    if (!m_useSd && !m_littleFsOk) {
+    if (m_useSd && loadProfile(fileStem, StorageLocation::SD, out)) {
+        return true;
+    }
+    if (m_littleFsOk && loadProfile(fileStem, StorageLocation::FLASH, out)) {
+        return true;
+    }
+    return false;
+}
+
+bool StorageManager::loadProfile(const String& fileStem, StorageLocation loc, RemoteProfile& out) {
+    fs::FS* fs = fsFor(loc);
+    if (!fs) {
         return false;
     }
 
     String path = String(kRemotesDir) + "/" + fileStem + ".json";
-    fs::FS& fs  = activeFs();
-    File f      = fs.open(path, FILE_READ);
+    File   f    = fs->open(path, FILE_READ);
     if (!f) {
-        Serial.printf("[STORAGE] Open failed: %s\n", path.c_str());
+        Serial.printf("[STORAGE] Open failed (%s): %s\n", locationTag(loc), path.c_str());
         return false;
     }
 
-    JsonDocument doc;
+    JsonDocument         doc;
     DeserializationError err = deserializeJson(doc, f);
     f.close();
     if (err) {
@@ -534,7 +637,7 @@ bool StorageManager::loadProfile(const String& fileStem, RemoteProfile& out) {
 
     Serial.printf("[STORAGE] Loaded '%s' (%s): %u buttons, map=%u B, seq=%lu\n",
                   out.profileName.c_str(),
-                  backendTag(),
+                  locationTag(loc),
                   static_cast<unsigned>(out.buttons.size()),
                   static_cast<unsigned>(out.reportMap.size()),
                   static_cast<unsigned long>(out.modifiedSeq));
@@ -543,14 +646,19 @@ bool StorageManager::loadProfile(const String& fileStem, RemoteProfile& out) {
 
 bool StorageManager::saveProfile(RemoteProfile& profile, String& outPath) {
     const String safeName = sanitizeFilename(profile.profileName);
-    return saveProfileToStem(safeName, profile, outPath);
+    return saveProfileToStem(safeName, defaultSaveLocation(), profile, outPath);
 }
 
 bool StorageManager::saveProfileToStem(const String& fileStem, RemoteProfile& profile, String& outPath) {
-    if (!m_useSd && !m_littleFsOk) {
-        return false;
-    }
-    if (!ensureDirs()) {
+    return saveProfileToStem(fileStem, defaultSaveLocation(), profile, outPath);
+}
+
+bool StorageManager::saveProfileToStem(const String&   fileStem,
+                                       StorageLocation loc,
+                                       RemoteProfile&  profile,
+                                       String&         outPath) {
+    fs::FS* fs = fsFor(loc);
+    if (!fs) {
         return false;
     }
 
@@ -594,24 +702,179 @@ bool StorageManager::saveProfileToStem(const String& fileStem, RemoteProfile& pr
         bo["addedOrder"]    = b.addedOrder;
     }
 
-    fs::FS& fs = activeFs();
-    File f     = fs.open(outPath, FILE_WRITE);
-    if (!f) {
-        Serial.printf("[STORAGE] Failed open for write: %s\n", outPath.c_str());
+    String serialized;
+    serializeJsonPretty(doc, serialized);
+    if (serialized.isEmpty()) {
+        Serial.printf("[STORAGE] Failed serializing JSON for %s\n", outPath.c_str());
         return false;
     }
 
-    const size_t written = serializeJsonPretty(doc, f);
+    if (loc == StorageLocation::FLASH) {
+        String spaceErr;
+        if (!checkFlashSpace(serialized.length(), spaceErr)) {
+            Serial.printf("[STORAGE] Refused Flash save for %s: %s\n", outPath.c_str(), spaceErr.c_str());
+            return false;
+        }
+    }
+
+    if (!ensureDirsOn(loc)) {
+        return false;
+    }
+
+    File f = fs->open(outPath, FILE_WRITE);
+    if (!f) {
+        Serial.printf("[STORAGE] Failed open for write (%s): %s\n", locationTag(loc), outPath.c_str());
+        return false;
+    }
+
+    const size_t written = f.print(serialized);
     f.close();
-    if (written == 0) {
-        Serial.printf("[STORAGE] Failed serializing JSON to %s\n", outPath.c_str());
+    if (written != serialized.length()) {
+        Serial.printf("[STORAGE] Short write to %s (%u/%u)\n",
+                      outPath.c_str(),
+                      static_cast<unsigned>(written),
+                      static_cast<unsigned>(serialized.length()));
         return false;
     }
 
     Serial.printf("[STORAGE] Saved profile to %s (%s, %u bytes, seq=%lu)\n",
                   outPath.c_str(),
-                  backendName(),
+                  locationName(loc),
                   static_cast<unsigned>(written),
                   static_cast<unsigned long>(profile.modifiedSeq));
+    return true;
+}
+
+bool StorageManager::moveProfile(const String&   fileStem,
+                                 StorageLocation fromLoc,
+                                 StorageLocation toLoc,
+                                 String&         outMsg) {
+    if (fromLoc == toLoc) {
+        outMsg = "Already in target storage";
+        return false;
+    }
+    fs::FS* srcFs = fsFor(fromLoc);
+    fs::FS* dstFs = fsFor(toLoc);
+    if (!srcFs) {
+        outMsg = String(locationName(fromLoc)) + " unavailable";
+        return false;
+    }
+    if (!dstFs) {
+        outMsg = (toLoc == StorageLocation::SD) ? "No microSD inserted" : "Flash storage unavailable";
+        return false;
+    }
+
+    const String srcPath = String(kRemotesDir) + "/" + fileStem + ".json";
+    const String dstPath = String(kRemotesDir) + "/" + fileStem + ".json";
+    const String tmpPath = String(kRemotesDir) + "/.move.tmp";
+
+    if (!srcFs->exists(srcPath)) {
+        outMsg = "Source profile missing";
+        return false;
+    }
+    if (dstFs->exists(dstPath)) {
+        outMsg = String("Same name exists on ") + locationName(toLoc);
+        return false;
+    }
+
+    File srcFile = srcFs->open(srcPath, FILE_READ);
+    if (!srcFile) {
+        outMsg = "Cannot read source profile";
+        return false;
+    }
+    const size_t srcSize = srcFile.size();
+    if (srcSize == 0) {
+        srcFile.close();
+        outMsg = "Source profile is empty";
+        return false;
+    }
+
+    if (toLoc == StorageLocation::FLASH) {
+        if (!checkFlashSpace(srcSize, outMsg)) {
+            srcFile.close();
+            return false;
+        }
+    } else if (toLoc == StorageLocation::SD) {
+        const uint64_t sdTotal = SD.totalBytes();
+        const uint64_t sdUsed  = SD.usedBytes();
+        if (sdTotal > 0 && sdTotal >= sdUsed && (sdTotal - sdUsed) < (srcSize + 16384ULL)) {
+            srcFile.close();
+            outMsg = "microSD nearly full";
+            return false;
+        }
+    }
+
+    if (!ensureDirsOn(toLoc)) {
+        srcFile.close();
+        outMsg = String("Failed init ") + locationName(toLoc);
+        return false;
+    }
+
+    if (dstFs->exists(tmpPath)) {
+        dstFs->remove(tmpPath);
+    }
+
+    File tmpFile = dstFs->open(tmpPath, FILE_WRITE);
+    if (!tmpFile) {
+        srcFile.close();
+        outMsg = String("Cannot write ") + locationName(toLoc);
+        return false;
+    }
+
+    uint8_t buf[512];
+    size_t  totalWritten = 0;
+    while (srcFile.available()) {
+        const size_t n = srcFile.read(buf, sizeof(buf));
+        if (n == 0) break;
+        const size_t w = tmpFile.write(buf, n);
+        totalWritten += w;
+        if (w != n) {
+            break;
+        }
+    }
+    srcFile.close();
+    tmpFile.close();
+
+    if (totalWritten != srcSize) {
+        dstFs->remove(tmpPath);
+        outMsg = String("Copy incomplete on ") + locationName(toLoc);
+        return false;
+    }
+
+    File verifyFile = dstFs->open(tmpPath, FILE_READ);
+    if (!verifyFile) {
+        dstFs->remove(tmpPath);
+        outMsg = "Verify open failed";
+        return false;
+    }
+    JsonDocument         doc;
+    DeserializationError err = deserializeJson(doc, verifyFile);
+    verifyFile.close();
+    if (err) {
+        dstFs->remove(tmpPath);
+        outMsg = "Copied JSON verify failed";
+        return false;
+    }
+
+    if (!dstFs->rename(tmpPath, dstPath)) {
+        dstFs->remove(tmpPath);
+        outMsg = String("Rename failed on ") + locationName(toLoc);
+        return false;
+    }
+
+    if (!srcFs->remove(srcPath)) {
+        Serial.printf("[STORAGE] Warning: failed deleting old %s on %s\n", srcPath.c_str(), locationTag(fromLoc));
+    }
+
+    if (toLoc == StorageLocation::FLASH) {
+        outMsg = "Moved to Flash (" + String(flashFreeBytes() / 1024) + "KB free)";
+    } else {
+        outMsg = "Moved to microSD";
+    }
+    Serial.printf("[STORAGE] %s: %s (%s -> %s)\n",
+                  outMsg.c_str(),
+                  fileStem.c_str(),
+                  locationTag(fromLoc),
+                  locationTag(toLoc));
     return true;
 }

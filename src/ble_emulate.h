@@ -33,6 +33,7 @@ class EmulateController {
         RENAME_BUTTON,
         MOVE_BUTTON,
         HELP_SCREEN,
+        NOTICE_SCREEN,
     };
 
     String currentProfileKey() const;
@@ -42,11 +43,17 @@ class EmulateController {
     void   stopHidServer();
     void   tickBleMaintenance(uint32_t now, StorageManager& storage);
     void   renderEmulatingOrEdit(UiManager& ui, float bondHoldProgress = -1.0f);
-    void   renderActionMenu(UiManager& ui);
     void   renderMoveButton(UiManager& ui);
     void   renderHelpScreen(UiManager& ui);
+    void   showNotice(UiManager&    ui,
+                      State         returnTo,
+                      const String& title,
+                      const String& line1,
+                      const String& line2    = "",
+                      uint16_t      barColor = UiManager::kTextRed);
 
-    void openActionMenu(UiManager& ui, State returnTo);
+    void openActionMenu(UiManager& ui, StorageManager& storage, State returnTo);
+    void renderActionMenu(UiManager& ui, StorageManager& storage);
     bool saveActiveProfile(StorageManager& storage);
     void unpairThisProfile(UiManager& ui, StorageManager& storage);
     void clearAllBleBonds(UiManager& ui, StorageManager& storage);
@@ -57,14 +64,17 @@ class EmulateController {
     int  getBatteryPercent() const;
     bool isLiveBle() const { return m_pServer != nullptr && NimBLEDevice::isInitialized(); }
 
-    State                      m_state       = State::SELECT_PROFILE;
-    State                      m_returnState = State::EMULATING;
-    RemoteSortMode             m_sortMode    = RemoteSortMode::ALPHABETICAL;
+    State                      m_state             = State::SELECT_PROFILE;
+    State                      m_returnState       = State::EMULATING;
+    State                      m_noticeReturnState = State::SELECT_PROFILE;
+    RemoteSortMode             m_sortMode          = RemoteSortMode::ALPHABETICAL;
     std::vector<RemoteSummary> m_profiles;
     int                        m_profileSelIdx = 0;
 
     RemoteProfile                            m_profile;
     String                                   m_loadedFileStem;
+    StorageLocation                          m_loadedLocation = StorageLocation::FLASH;
+    String                                   m_listNotice;
     std::array<uint8_t, 6>                   m_activeMac{};
     NimBLEServer*                            m_pServer   = nullptr;
     NimBLEServerCallbacks*                   m_pServerCb = nullptr;

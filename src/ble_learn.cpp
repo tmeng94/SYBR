@@ -279,10 +279,10 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
     }
     m_clientConnected = true;
 
-    ui.drawMessage("Securing Link...",
+    ui.drawMessage("Pairing Remote...",
                    m_profile.deviceName,
-                   "Trying Just-Works pairing...",
-                   "(Non-fatal if unencrypted)",
+                   "Connecting to remote...",
+                   "Please wait...",
                    "",
                    UiManager::kAccentTeal);
 
@@ -296,7 +296,7 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
             if (!m_pClient->connect(target.address)) {
                 m_errorTitle = "Reconnect Failed";
                 m_errorLine1 = m_profile.deviceName;
-                m_errorLine2 = "Peer rejected unencrypted fallback";
+                m_errorLine2 = "Remote refused connection";
                 disconnectClient();
                 return false;
             }
@@ -310,10 +310,10 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
                       ci.isBonded() ? "yes" : "no");
     }
 
-    ui.drawMessage("Reading GATT...",
+    ui.drawMessage("Reading Remote...",
                    m_profile.deviceName,
-                   m_linkEncrypted ? "Encrypted link" : "Unencrypted link",
-                   "Discovering HID & Device Info...",
+                   "Connected!",
+                   "Loading remote layout...",
                    "",
                    UiManager::kAccentTeal);
 
@@ -486,7 +486,7 @@ void LearnController::renderScanning(UiManager& ui) {
 }
 
 void LearnController::renderWaitPress(UiManager& ui) {
-    const String badge = m_clientConnected ? (m_linkEncrypted ? "ENC" : "PLAIN") : "DISC";
+    const String badge = m_clientConnected ? "ONLINE" : "OFFLINE";
     ui.beginFrame("Learn: " + m_profile.deviceName, badge, UiManager::kAccentTeal);
 
     auto& c = ui.canvas();
@@ -496,7 +496,7 @@ void LearnController::renderWaitPress(UiManager& ui) {
     c.drawString("Press a button on the real remote...", 6, 26);
 
     c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
-    c.drawString("Learned: " + String(m_profile.buttons.size()) + "  ReportMap: " +
+    c.drawString("Learned: " + String(m_profile.buttons.size()) + "  Map: " +
                      String(m_profile.reportMap.size()) + "B",
                  6,
                  46);
@@ -505,7 +505,7 @@ void LearnController::renderWaitPress(UiManager& ui) {
     if (!m_lastLearnedName.isEmpty()) {
         c.drawString(UiManager::truncateText("Last: " + m_lastLearnedName, 38), 6, 66);
     } else {
-        c.drawString("Waiting for non-zero HID report...", 6, 66);
+        c.drawString("Waiting for button press...", 6, 66);
     }
 
     if (!m_clientConnected) {
@@ -513,7 +513,7 @@ void LearnController::renderWaitPress(UiManager& ui) {
         c.drawString("Remote disconnected (Fn+S still saves)", 6, 86);
     } else {
         c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
-        c.drawString("All-zero release reports ignored", 6, 86);
+        c.drawString("Press Fn+S anytime to save", 6, 86);
     }
 
     ui.drawHintBar("Fn+S:Save JSON  Esc:Main Menu");
@@ -533,16 +533,16 @@ bool LearnController::update(UiManager& ui, StorageManager& storage) {
             if (snap.isJustPressed(4, 1)) {  // 'r'
                 startScan();
             }
-            if (snap.navUp() && m_selectedIdx > 0) {
-                m_selectedIdx--;
-                renderScanning(ui);
-                m_lastUiMs = now;
-            } else if (snap.navDown()) {
+            if (snap.navUp() || snap.navDown()) {
                 portENTER_CRITICAL(&m_mux);
-                const int maxIdx = static_cast<int>(m_devices.size()) - 1;
+                const int count = static_cast<int>(m_devices.size());
                 portEXIT_CRITICAL(&m_mux);
-                if (m_selectedIdx < maxIdx) {
-                    m_selectedIdx++;
+                if (count > 0) {
+                    if (snap.navUp()) {
+                        m_selectedIdx = (m_selectedIdx > 0) ? (m_selectedIdx - 1) : (count - 1);
+                    } else {
+                        m_selectedIdx = (m_selectedIdx + 1 < count) ? (m_selectedIdx + 1) : 0;
+                    }
                     renderScanning(ui);
                     m_lastUiMs = now;
                 }

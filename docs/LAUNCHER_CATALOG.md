@@ -15,16 +15,13 @@ Every tagged release (`v*`) built by [`.github/workflows/release.yml`](../.githu
 | `SHA256SUMS.txt` | — | Checksums for both binaries |
 
 > **Why Launcher compatibility works out of the box:**
-> SYBR uses the standard Arduino ESP32-S3 partition layout (`default_8MB.csv`, `0x10000` app offset) and stores user profiles cleanly on microSD (`/sybr/remotes/*.json`, falling back to LittleFS) plus per-profile BLE keys/MACs in NVS.
+> SYBR uses the standard Arduino ESP32-S3 partition layout (`default_8MB.csv`, `0x10000` app offset), supports storing & moving profiles between microSD and built-in Flash with a 24 KB Flash safety reserve (so smaller Launcher data partitions never overfill), and stores per-profile BLE keys/MACs cleanly in NVS.
 
 ---
 
-## Storage Layout on microSD
+## Storage Layout
 
-When launched from Cardputer-Adv Launcher alongside other firmwares:
-
-- `/sybr/remotes/*.json` — Saved BLE remote profiles (MAC-free & bond-free, portable across devices)
-- `/sybr/screenshots/*.bmp` — `240×135` screenshots captured on-device with `Fn + P`
+- `/sybr/remotes/*.json` on **microSD** and/or **internal Flash (LittleFS)** — Saved BLE remote profiles (MAC-free & pairing-key-free, portable across devices; movable between SD and Flash inside the app with `m`)
 
 ---
 
@@ -32,7 +29,7 @@ When launched from Cardputer-Adv Launcher alongside other firmwares:
 
 Before submitting SYBR to the Firmware Catalog:
 
-1. **Capture screenshots on the Cardputer ADV** using `Fn + P`, convert them to crisp PNGs (`python scripts/upscale_screenshots.py <SD>:\sybr\screenshots docs\images 3`), and add them to `README.md`.
+1. **Capture screenshots** (optionally build the local `-e m5stack-stamps3-debug` env) and add showcase images to `README.md`.
 2. **Create your first GitHub Release**:
    ```bash
    git tag v1.0.0
@@ -55,4 +52,4 @@ Before submitting SYBR to the Firmware Catalog:
 - **Launcher Binary Asset:** `SYBR-CardputerADV-Launcher.bin` (Standard single app binary, compatible with Launcher SD/OTA)
 - **Standalone Merged Binary Asset:** `SYBR-CardputerADV-Merged-8MB.bin`
 - **License:** MIT
-- **Notes:** Pure NimBLE 2.x BLE HID implementation (no IR hardware used). Supports adaptive BLE encryption ("Just Works" bonding + unencrypted fallback), per-profile Static Random MAC isolation for controlling multiple TV sticks/devices, and on-device key remapping/renaming/reordering.
+- **Notes:** Pure NimBLE 2.x BLE HID implementation (no IR hardware used). Supports remotes with or without pairing, per-profile Static Random MAC isolation for controlling multiple TV sticks/devices, moving profiles safely between microSD and built-in Flash, and on-device key remapping/renaming/reordering.

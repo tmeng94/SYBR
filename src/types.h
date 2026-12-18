@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+static constexpr const char* kAppVersion = "v1.0.0";
+
 struct InputReportInfo {
     uint8_t reportId = 0;
     uint8_t length   = 0;

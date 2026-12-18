@@ -10,61 +10,48 @@
 
 ---
 
-**SYBR**（*Save Your Bluetooth Remotes*）能將 **M5Stack Cardputer ADV**（`ESP32-S3FN8`）變身為獨立的低功耗藍牙（BLE）HID 遙控器學習與多裝置模擬器 —— 完全採用 **NimBLE 2.x** 實現（不含任何紅外線功能）。
+**SYBR**（*Save Your Bluetooth Remotes*）能將 **M5Stack Cardputer ADV**（`ESP32-S3FN8`）變身為獨立的低功耗藍牙（BLE）遙控器學習與多裝置模擬器 —— 完全採用 **NimBLE 2.x** 實現（不含任何紅外線功能）。
 
-您可以直接擷取實體藍牙電視／串流盒遙控器（Android TV、Google TV / Chromecast、Fire TV、ONN 以及免配對 BLE 遙控器等）的按鍵訊號，綁定至 Cardputer ADV 鍵盤上的任意按鍵，並透過每份設定檔專屬的獨立藍牙 MAC 位址，在一台 Cardputer 上同時管理並切換多台互不干擾的藍牙裝置。
-
----
-
-## 畫面預覽（支援機內一鍵截圖）
-
-> SYBR 內建像素級截圖功能！在**任何畫面**按下 **`Fn + P`**，即可將目前的 `240×135` 畫面無損儲存為 `.bmp` 檔案至 microSD 卡的 `/sybr/screenshots/` 目錄（未插卡時則存於內部 LittleFS）。接著可在電腦執行腳本無損放大 3 倍轉為高畫質 PNG：
-> ```bash
-> python scripts/upscale_screenshots.py E:\sybr\screenshots docs\images 3
-> ```
-> <!-- 將轉檔後的截圖放入 docs/images/ 後，即可取消下方註解顯示預覽：
-> | 主選單 | 學習模式 | 模擬模式 |
-> | :---: | :---: | :---: |
-> | ![主選單](images/sybr_001.png) | ![學習模式](images/sybr_002.png) | ![模擬模式](images/sybr_003.png) |
-> -->
+您可以直接擷取實體藍牙電視／串流盒遙控器（Android TV、Google TV / Chromecast、Fire TV、ONN 以及藍牙遙控器等）的按鍵訊號，綁定至 Cardputer ADV 鍵盤上的任意按鍵，並透過每份設定檔專屬的獨立藍牙身分位址，在一台 Cardputer 上同時管理並切換多台互不干擾的藍牙裝置。
 
 ---
 
 ## 主要特色
 
 - **模式 1 — 學習遙控器（BLE Central 主機模式）：**
-  - 掃描周圍 BLE 裝置（優先置頂廣播 HID 服務 `0x1812` 的裝置，並依訊號強度 RSSI 排序）。
-  - **自適應加密相容：** 連線後自動嘗試 Chromecast、Fire TV、ONN 所需的 `"Just Works"` 配對加密（`secureConnection()`）；若目標遙控器不需加密，則自動改以未加密連線繼續讀取 GATT 特徵與訂閱通知。
-  - 完整擷取裝置名稱、Appearance、廠商自訂資料、PnP ID（`0x2A50`）、完整 HID Report Map（`0x2A4B`）及所有 HID Input Report 特徵（`0x2A4D` + `0x2908` Report ID）。
+  - 掃描周圍藍牙裝置（優先置頂遙控器／HID 裝置，並依訊號強度排序）。
+  - 自動配對需要配對的遙控器，對於免配對裝置亦可平順繼續讀取，不須手動介入。
   - 互動式學習迴圈：按下實體遙控器按鍵 -> 輸入按鍵名稱 -> 按下要綁定的 Cardputer 鍵盤按鍵。
 - **模式 2 — 模擬遙控器（BLE Peripheral 從機模式）：**
-  - 僅開放標準 HID（`0x1812`）、裝置資訊（`0x180A`）與電池（`0x180F`）服務，自動過濾容易導致電視盒配對失敗的廠商私有語音／OTA 服務。
-  - 內建 **Standard HID Fallback** 標準通用配置（鍵盤 + 多媒體 Consumer Control），適合於 Fire TV「其他藍牙裝置」選單或一般裝置快速配對。
-  - 針對 Android TV / Fire TV 強化配對穩定度（預先填入初始 Input 報告、建立 Output/Feature 報告、主動發起安全請求與連線參數協商）。
+  - 僅提供標準藍牙遙控器服務（自動過濾容易導致電視盒配對失敗的廠商私有額外服務）。
+  - 內建 **Standard HID Fallback** 標準通用配置（鍵盤 + 多媒體控制），適合於 Fire TV「其他藍牙裝置」選單或一般裝置快速配對。
+  - 針對 Android TV / Google TV / Fire TV 強化配對與自動回連體驗。
   - 雙操作模式（按 **`OPT`** 隨時切換）：
-    - **`[KEYS]` 快捷鍵模式：** 按下綁定的 Cardputer 按鍵立即送出按下封包，放開時自動補送全零釋放封包。
-    - **`[LIST]` 列表模式：** 使用上下方向鍵瀏覽所有已學按鍵並按 **`Enter`** 觸發（未綁定快捷鍵的按鍵也能隨時使用）。
-- **多裝置隔離（每份設定檔獨立 Static Random MAC）：**
-  - 每份遙控器設定檔都會在本機 ESP32 NVS 中分配並保存一組專屬的**靜態隨機藍牙 MAC 位址（Static Random MAC）**。
+    - **`[KEYS]` 快捷鍵模式：** 按下綁定的 Cardputer 按鍵立即發送指令，放開時自動釋放。
+    - **`[LIST]` 列表模式：** 使用上下方向鍵循環瀏覽所有已學按鍵並按 **`Enter`** 觸發（未綁定快捷鍵的按鍵也能隨時使用）。
+- **多裝置隔離（每份設定檔獨立藍牙位址）：**
+  - 每份遙控器設定檔都會在本機儲存一組專屬的**靜態隨機藍牙 MAC 位址**。
   - 從「客廳電視」切換至「臥室電視棒」時，Cardputer ADV 的藍牙身分會同步切換，原本的電視盒不會在背景誤連搶佔連線。
 - **分享設定檔不洩漏隱私：**
-  - 匯出的 `/sybr/remotes/*.json` 設定檔**完全不包含 MAC 位址或配對金鑰（Bond Keys）**。
-  - 當您將 `.json` 設定檔分享給其他使用者時，對方的 Cardputer ADV 會自動產生屬於自己的全新靜態隨機 MAC 並獨立配對。
-- **機內完整管理與排序（`Tab` 操作選單）：**
+  - 匯出的 `/sybr/remotes/*.json` 設定檔**完全不包含 MAC 位址或配對金鑰**。
+  - 當您將 `.json` 設定檔分享給其他使用者時，對方的 Cardputer ADV 會自動產生屬於自己的全新靜態隨機位址並獨立配對。
+- **在 microSD 卡與內建 Flash 之間自由搬移設定檔：**
+  - 單一清單同時顯示 **microSD 卡（`[SD]`）** 與 **內建 Flash（`[FL]`）** 中的所有設定檔。
+  - 在設定檔清單按下 **`m`**（或於 **`Tab`** 操作選單點選 **Move to Flash / Move to microSD**），即可安全搬移設定檔並保留原本的配對紀錄。
+  - 內建 Flash 空間保護檢查：寫入 Flash 前會自動檢查並保留安全餘裕（特別是在 **Cardputer-Adv Launcher** 環境中，內建可用 Flash 空間可能較小）。
+- **機內完整管理與首尾循環選單：**
   - **重新對應按鍵（Remap Key）：** 隨時更換任一按鍵綁定的 Cardputer 實體鍵（亦可在設定檔列表按 `Tab` 離線編輯）。
   - **重新命名按鍵（Rename Button）：** 支援 **`Aa`**（Shift）與 **`Tab` / `Fn+Aa`**（**CAPS 大寫鎖定**），輕鬆輸入大小寫名稱。
   - **自訂排序：** 支援按鍵上移／下移、按 `A–Z` 排序、按加入順序排序；遙控器列表按 **`S`** 可切換 `A–Z` 與 `Last Changed（最近修改）`。
-  - **獨立解除配對：** 長按 **`Fn + Backspace`（3 秒）** 或於選單執行「解除此設定檔配對／產生新 MAC 並解除配對」，不影響其他設定檔。
-- **儲存空間與自動遷移：**
-  - 優先使用 **microSD 卡**（`/sybr/remotes/*.json`，腳位 `SCK=40, MISO=39, MOSI=14, CS=12`），未插卡時自動切換至內建 **LittleFS**。
-  - 首次開機自動遷移舊版 `/remotebox/remotes/*.json` 與 NVS 中的 MAC／配對資料至 `/sybr/`，無縫升級免重配對。
+  - **首尾循環導覽：** 在所有選單中，位於第一項按**上鍵**可直接跳至最後一項，位於最後一項按**下鍵**可直接回到第一項。
+  - **獨立解除配對：** 長按 **`Fn + Backspace`（3 秒）** 僅解除目前設定檔配對，亦可更換新藍牙位址或執行 **Forget ALL Devices（忘記全部裝置）**。
 
 ---
 
 ## 硬體需求
 
 - **M5Stack Cardputer ADV**（`ESP32-S3FN8` / StampS3A，8 MB Flash）
-- 選配：**FAT32 格式 microSD 卡**（建議用於備份、分享 `.json` 設定檔與儲存螢幕截圖；未插卡亦可直接使用內部 LittleFS）
+- 選配：**FAT32 格式 microSD 卡**（建議用於儲存、分享 `.json` 設定檔；未插卡亦可直接使用內部 Flash，設定檔也可於 SD 與 Flash 間互移）
 - USB-C 傳輸線（僅在透過電腦燒錄時需要；若使用 Launcher 可直接由 SD 卡或 OTA 啟動）
 
 ---
@@ -75,7 +62,7 @@
 若您的 Cardputer ADV 已安裝 **bmorcelli 的 Launcher**：
 1. 前往 [GitHub Releases](https://github.com/tmeng94/SYBR/releases) 頁面下載 **`SYBR-CardputerADV-Launcher.bin`**。
 2. 將 `.bin` 檔案複製到 microSD 卡（例如 `/apps/` 資料夾或根目錄），或待 Catalog 上架後直接透過 Launcher OTA 下載。
-3. 插入 microSD 卡進入 Launcher，選擇 `SYBR-CardputerADV-Launcher.bin` 即可立即啟動！
+3. 插入 microSD 卡進入 Launcher，選擇 `SYBR-CardputerADV-Launcher.bin` 即可立即啟動！首頁左上角會顯示 **SYBR v1.0.0**。
 
 ### 方式二：網頁燒錄工具 / `esptool` 完整刷寫（獨立安裝）
 若您想直接透過 USB-C 單獨燒錄 SYBR：
@@ -102,9 +89,9 @@ pio device monitor -b 115200
 
 ### 1. 學習實體藍牙遙控器（模式 1：Learn Remote）
 1. 先將實體電視遙控器切換至**藍牙配對模式**（依各廠牌說明，通常為同時長按 `Home + Back` 或 `左鍵 + 選單鍵` 數秒至 LED 閃爍）。
-2. 在 SYBR 主選單按下 **`1`**（或選擇 **1. Learn Remote** 後按 Enter）。
-3. 掃描完成後（支援 HID `0x1812` 的裝置會優先排列於最上方），以 **`Up (;) / Down (.)`** 選擇遙控器並按 **`Enter`**。
-4. SYBR 會自動連線、嘗試 `"Just Works"` 配對加密（若為免加密裝置則自動跳過），並讀取 HID Report Map。
+2. 在 SYBR 首頁按下 **`1`**（或選擇 **1. Learn Remote** 後按 Enter）。
+3. 掃描完成後（遙控器／HID 裝置會優先排列於最上方），以 **`Up (;) / Down (.)`** 選擇遙控器並按 **`Enter`**。
+4. SYBR 會自動連線配對並讀取遙控器按鍵配置。
 5. 畫面顯示 *"Press a button on the real remote..."* 時：
    - 按一下實體遙控器上的按鍵；
    - 使用 Cardputer 鍵盤輸入按鍵名稱（如 `Power`、`OK`、`Vol+`；按住 **`Aa`** 為 Shift 大寫，按 **`Tab` / `Fn+Aa`** 切換 **`[CAPS]`** 大寫鎖定），按 **`Enter`** 確認；
@@ -113,12 +100,16 @@ pio device monitor -b 115200
 6. 按下 **`Fn + S`** 儲存設定檔，輸入名稱（如 `LivingRoomTV`）後按 **`Enter`**。
 
 ### 2. 模擬遙控器並與電視配對（模式 2：Emulate Remote）
-1. 在主選單按下 **`2`**（或選擇 **2. Emulate Remote**）。
-2. 選擇已儲存的設定檔（或 **Standard HID Fallback**）並按 **`Enter`**。
+1. 在首頁按下 **`2`**（或選擇 **2. Emulate Remote**）。
+2. 選擇已儲存的設定檔（`[SD]` 或 `[FL]`，或 **Standard HID Fallback**）並按 **`Enter`**。
 3. 在電視／電視棒／手機／電腦的藍牙設定中搜尋並配對該裝置。
-4. 狀態列顯示 **`Bonded`** 與 **`Enc`** 後，即可在 **`[KEYS]`** 模式直接按鍵控制，或按 **`OPT`** 切換至 **`[LIST]`** 列表模式按 **`Enter`** 發送任一按鍵。
+4. 狀態列顯示 **`PAIRED`**（`Connected & Paired`）後，即可在 **`[KEYS]`** 模式直接按鍵控制，或按 **`OPT`** 切換至 **`[LIST]`** 列表模式按 **`Enter`** 發送任一按鍵。
 
 > **小提示：** 在設定檔列表畫面按下 **`Tab`**，不須開啟藍牙廣播即可離線調整鍵位綁定、重新命名或移動按鍵順序。
+
+### 3. 在 microSD 與內建 Flash 之間搬移設定檔
+- 有插入 microSD 卡時，新增的設定檔預設存於 **microSD**；未插卡時則存於 **內建 Flash**。
+- 在設定檔列表選中任意設定檔按下 **`m`**（或在 **`Tab`** 操作選單選擇 **Move to Flash / Move to microSD**），即可在兩個儲存區之間安全搬移。搬入內建 Flash 時會自動保留 24 KB 安全餘裕，確保在 Cardputer-Adv Launcher 下也能安全運作。
 
 ---
 
@@ -126,18 +117,18 @@ pio device monitor -b 115200
 
 | 畫面環境 | 按鍵組合 | 功能說明 |
 | :--- | :--- | :--- |
-| **全域（任何畫面）** | **`Fn + P`** | 擷取目前 `240×135` 畫面並存為 `.bmp` 至 `/sybr/screenshots/` |
 | **主選單** | **`1`** / **`2`** | 快速進入 學習模式 / 模擬模式 |
-| **游標導覽** | **`;` `.` `,` `/`** | 上 / 下 / 左 / 右 |
+| **游標導覽** | **`;` `.` `,` `/`** | 上 / 下 / 左 / 右（所有選單皆支援首尾循環） |
 | **游標導覽** | **`Enter`** / **`Esc (\`)`** | 確認 / 返回 |
 | **文字輸入框** | 按住 **`Aa`** | Shift（暫時輸入大寫或符號） |
 | **文字輸入框** | **`Tab`** 或 **`Fn + Aa`** | 切換 **`[CAPS]`** 大寫鎖定 |
 | **學習模式** | **`Fn + S`** | 儲存目前錄製的遙控器設定檔 |
-| **學習模式** | **`Fn + Esc`** | 安全離開學習模式（完整重置 BLE） |
+| **學習模式** | **`Fn + Esc`** | 安全離開學習模式 |
+| **設定檔列表** | **`m`** | 在 microSD 與內建 Flash 間搬移選中的設定檔 |
 | **設定檔列表** | **`S`** | 切換排序方式（`A–Z` / `Last Changed`） |
 | **設定檔列表** | **`Tab`** | 離線編輯該設定檔的按鍵與順序 |
 | **模擬模式** | **`OPT`** | 切換 **`[KEYS]`（快捷鍵）** 與 **`[LIST]`（列表）** 模式 |
-| **模擬模式** | **`Tab`** 或 **`Fn + Tab`** | 開啟操作選單（重新對應、改名、排序、更換 MAC、說明） |
+| **模擬模式** | **`Tab`** 或 **`Fn + Tab`** | 開啟操作選單（重新對應、改名、排序、搬移、解配、說明） |
 | **模擬模式** | 長按 **`Fn + Bksp`**（3 秒） | 僅解除目前設定檔配對並重新進入配對模式 |
 | **模擬模式** | **`Fn + Esc`** | 斷開連線並返回設定檔列表 |
 
@@ -146,11 +137,13 @@ pio device monitor -b 115200
 ## 疑難排解
 
 - **電視盒首次配對卡住（例如部分 Android TV / Fire TV）：**
-  SYBR 已主動發送安全請求並預填 HID 報告以提升相容性。若極少數電視盒在第一次配對時仍停住，請按一次 **`Fn + Esc`** 返回列表再重新進入，或在選單中使用 **New MAC & Unpair** 產生全新 MAC（同時先於電視藍牙設定中刪除舊裝置紀錄）。
+  若個別電視盒在第一次配對時停住，請按一次 **`Fn + Esc`** 返回列表再重新進入，或在選單中使用 **New MAC & Unpair** 產生全新位址（同時先於電視藍牙設定中刪除舊裝置紀錄）。
+- **無法將設定檔搬移至內建 Flash：**
+  為保護內部儲存空間（特別是在 Cardputer-Adv Launcher 環境下），SYBR 會保留安全可用容量。若內建 Flash 空間不足，建議將該設定檔保留於 microSD 卡中。
 - **USB-C 無法燒錄：**
   請進入 **下載模式**：關閉電源 **OFF** -> 按住 **`G0`** -> 開啟電源 **ON** -> 放開 **`G0`** 後重新嘗試。
-- **查看詳細除錯紀錄：**
-  透過 USB-C 連接序列埠監視器（鮑率 **`115200`**，建議關閉 DTR/RTS），即可即時觀察 NimBLE 配對、安全連線、HID 封包與截圖紀錄。
+- **查看詳細紀錄：**
+  透過 USB-C 連接序列埠監視器（鮑率 **`115200`**，建議關閉 DTR/RTS），即可即時觀察執行紀錄。
 
 ---
 

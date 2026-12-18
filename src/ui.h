@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef SYBR_DEBUG_SCREENSHOT
 #include <FS.h>
+#endif
 #include <M5Cardputer.h>
 #include <cstdint>
 #include <vector>
@@ -98,8 +100,10 @@ class UiManager {
     void drawHoldBar(const String& label, float progress);
     void present();
 
+#ifdef SYBR_DEBUG_SCREENSHOT
     void setScreenshotTarget(fs::FS* fs, const char* dir);
     bool captureScreenshot(String& outPath);
+#endif
 
     M5Canvas& canvas() { return m_canvas; }
 
@@ -109,6 +113,8 @@ class UiManager {
     M5Canvas              m_canvas;
     std::vector<KeyCoord> m_prevCoords;
     bool                  m_capsLock = false;
+#ifdef SYBR_DEBUG_SCREENSHOT
     fs::FS*               m_shotFs   = nullptr;
     String                m_shotDir  = "/sybr/screenshots";
+#endif
 };

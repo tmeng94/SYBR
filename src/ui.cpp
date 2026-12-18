@@ -86,7 +86,9 @@ InputSnapshot UiManager::pollInput() {
     snap.opt   = ks.opt;
     snap.alt   = ks.alt;
 
+#ifdef SYBR_DEBUG_SCREENSHOT
     bool takeShot = false;
+#endif
     for (const auto& pt : list) {
         const KeyCoord kc{static_cast<int8_t>(pt.x), static_cast<int8_t>(pt.y)};
         snap.held.push_back(kc);
@@ -99,10 +101,12 @@ InputSnapshot UiManager::pollInput() {
             }
         }
         if (!wasHeld) {
-            if (snap.fn && kc.x == 10 && kc.y == 1) {  // Fn + P: global screenshot
+#ifdef SYBR_DEBUG_SCREENSHOT
+            if (snap.fn && kc.x == 10 && kc.y == 1) {  // Fn + P: debug-only screenshot
                 takeShot = true;
                 continue;
             }
+#endif
             snap.justPressed.push_back(kc);
             if (kc.x == 13 && kc.y == 2) {
                 snap.justEnter = true;
@@ -125,12 +129,14 @@ InputSnapshot UiManager::pollInput() {
     }
 
     m_prevCoords = snap.held;
+#ifdef SYBR_DEBUG_SCREENSHOT
     if (takeShot) {
         String shotPath;
         if (!captureScreenshot(shotPath)) {
             Serial.println("[SCREENSHOT] Capture failed");
         }
     }
+#endif
     return snap;
 }
 
@@ -340,6 +346,7 @@ void UiManager::present() {
     m_canvas.pushSprite(&M5Cardputer.Display, 0, 0);
 }
 
+#ifdef SYBR_DEBUG_SCREENSHOT
 void UiManager::setScreenshotTarget(fs::FS* fs, const char* dir) {
     m_shotFs = fs;
     if (dir && dir[0] != '\0') {
@@ -445,3 +452,4 @@ bool UiManager::captureScreenshot(String& outPath) {
     present();
     return true;
 }
+#endif
