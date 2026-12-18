@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Cardputer ADV Firmware
+    name: Build Cardputer-Adv Firmware
     runs-on: ubuntu-latest
 
     steps:
@@ -65,20 +65,20 @@ jobs:
           fi
 
           # 1. Standalone application binary for Cardputer-Adv Launcher / M5Launcher (SD / OTA)
-          cp "$BUILD_DIR/firmware.bin" "dist/SYBR-CardputerADV-Launcher.bin"
+          cp "$BUILD_DIR/firmware.bin" "dist/SYBR-Cardputer-Adv-Launcher.bin"
 
-          # 2. Merged 8MB flashable binary at 0x0 for Web Flasher / M5Burner / esptool
+          # 2. Merged 8MB flashable binary at 0x0 for M5Burner / Web Flasher / esptool
           python -m esptool --chip esp32s3 merge-bin \
             --flash-mode dio \
             --flash-freq 80m \
             --flash-size 8MB \
-            -o "dist/SYBR-CardputerADV-Merged-8MB.bin" \
+            -o "dist/SYBR-Cardputer-Adv-Merged-8MB.bin" \
             0x0 "$BUILD_DIR/bootloader.bin" \
             0x8000 "$BUILD_DIR/partitions.bin" \
             0xe000 "$BOOT_APP0" \
             0x10000 "$BUILD_DIR/firmware.bin"
 
-          (cd dist && sha256sum SYBR-CardputerADV-Launcher.bin SYBR-CardputerADV-Merged-8MB.bin > SHA256SUMS.txt)
+          (cd dist && sha256sum SYBR-Cardputer-Adv-Launcher.bin SYBR-Cardputer-Adv-Merged-8MB.bin > SHA256SUMS.txt)
           ls -lh dist
 
       - name: Upload build artifacts
@@ -95,15 +95,15 @@ jobs:
           body: |
             ## SYBR — Save Your Bluetooth Remotes (${{ github.ref_name }})
 
-            Target Hardware: **M5Stack Cardputer ADV** (`ESP32-S3FN8` / `StampS3A`, 8 MB Flash)
+            Target Hardware: **M5Stack Cardputer-Adv** (`ESP32-S3FN8` / `Stamp-S3A`, 8 MB Flash)
 
             ### Which file should I download?
-            - **`SYBR-CardputerADV-Launcher.bin`** — Use this with **Cardputer-Adv Launcher / M5Launcher** (copy to microSD `/apps/` or root and launch directly, or load via OTA).
-            - **`SYBR-CardputerADV-Merged-8MB.bin`** — Full merged flash image for **Web Flasher**, **M5Burner**, or `esptool` at offset `0x0`:
+            - **`SYBR-Cardputer-Adv-Launcher.bin`** — Use this with **Cardputer-Adv Launcher / M5Launcher** (copy to microSD `/apps/` or root and launch directly, or load via OTA).
+            - **`SYBR-Cardputer-Adv-Merged-8MB.bin`** — Full merged flash image for **M5Burner**, **Web Flasher**, or `esptool` at offset `0x0`:
               ```bash
-              esptool --chip esp32s3 --baud 921600 write-flash 0x0 SYBR-CardputerADV-Merged-8MB.bin
+              esptool --chip esp32s3 --baud 921600 write-flash 0x0 SYBR-Cardputer-Adv-Merged-8MB.bin
               ```
           files: |
-            dist/SYBR-CardputerADV-Launcher.bin
-            dist/SYBR-CardputerADV-Merged-8MB.bin
+            dist/SYBR-Cardputer-Adv-Launcher.bin
+            dist/SYBR-Cardputer-Adv-Merged-8MB.bin
             dist/SHA256SUMS.txt

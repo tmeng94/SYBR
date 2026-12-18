@@ -14,6 +14,7 @@ class EmulateController {
     void start(UiManager& ui, StorageManager& storage);
     bool update(UiManager& ui, StorageManager& storage);
     void stop();
+    bool consumeAppendLearnRequest(String& outStem, StorageLocation& outLoc, RemoteProfile& outProfile);
 
     void onServerConnect(NimBLEConnInfo& connInfo);
     void onServerDisconnect(NimBLEConnInfo& connInfo, int reason);
@@ -110,4 +111,9 @@ class EmulateController {
     uint32_t m_lastBattMs      = 0;
     uint32_t m_lastUiMs        = 0;
     int      m_cachedBattPct   = 100;
+
+    bool            m_pendingAppendLearn = false;
+    String          m_pendingAppendStem;
+    StorageLocation m_pendingAppendLoc = StorageLocation::SD;
+    RemoteProfile   m_pendingAppendProfile;
 };

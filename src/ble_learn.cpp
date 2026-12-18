@@ -64,7 +64,32 @@ class LearnClientCallbacks : public NimBLEClientCallbacks {
 
 void LearnController::start(UiManager& ui, StorageManager& /*storage*/) {
     Serial.println("[LEARN] Entering Learn Mode (BLE Central)");
-    ui.drawMessage("Learn Remote", "Initializing NimBLE Central...", "", "", "Please wait...", UiManager::kAccentTeal);
+    m_appendMode      = false;
+    m_returnToEmulate = false;
+    m_appendNewCount  = 0;
+    initCentralAndScan(ui, "Learn Remote", "Initializing NimBLE Central...");
+}
+
+void LearnController::startAppend(UiManager&           ui,
+                                  StorageManager&      /*storage*/,
+                                  const String&        fileStem,
+                                  StorageLocation      loc,
+                                  const RemoteProfile& existingProfile) {
+    Serial.printf("[LEARN] Entering Append Mode for '%s' (%s, %u existing btns)\n",
+                  fileStem.c_str(),
+                  StorageManager::locationTag(loc),
+                  static_cast<unsigned>(existingProfile.buttons.size()));
+    m_appendMode        = true;
+    m_returnToEmulate   = true;
+    m_appendFileStem    = fileStem;
+    m_appendLocation    = loc;
+    m_appendBaseProfile = existingProfile;
+    m_appendNewCount    = 0;
+    initCentralAndScan(ui, "Learn More Buttons", existingProfile.profileName);
+}
+
+void LearnController::initCentralAndScan(UiManager& ui, const String& initTitle, const String& initSub) {
+    ui.drawMessage(initTitle, initSub, "", "", "Please wait...", UiManager::kAccentTeal);
 
     if (NimBLEDevice::isInitialized()) {
         NimBLEDevice::deinit(true);
@@ -244,14 +269,38 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
 
     disconnectClient();
 
-    m_profile                  = RemoteProfile{};
-    m_profile.deviceName       = target.name.isEmpty() ? String(target.address.toString().c_str()) : target.name;
-    m_profile.profileName      = StorageManager::sanitizeFilename(m_profile.deviceName);
-    m_profile.appearance       = target.appearance;
-    m_profile.manufacturerData = target.manufacturerData;
-    m_linkEncrypted            = false;
-    m_lastLearnedName          = "";
-    m_nextBtnOrder             = 1;
+    if (m_appendMode) {
+        m_profile = m_appendBaseProfile;
+        if (m_profile.profileName.isEmpty()) {
+            m_profile.profileName = m_appendFileStem;
+        }
+        if (m_profile.deviceName.isEmpty()) {
+            m_profile.deviceName = target.name.isEmpty() ? String(target.address.toString().c_str()) : target.name;
+        }
+        if (m_profile.appearance == 0) {
+            m_profile.appearance = target.appearance;
+        }
+        if (m_profile.manufacturerData.empty()) {
+            m_profile.manufacturerData = target.manufacturerData;
+        }
+        uint32_t maxOrder = 0;
+        for (const auto& b : m_profile.buttons) {
+            if (b.addedOrder > maxOrder) {
+                maxOrder = b.addedOrder;
+            }
+        }
+        m_nextBtnOrder = maxOrder + 1;
+    } else {
+        m_profile                  = RemoteProfile{};
+        m_profile.deviceName       = target.name.isEmpty() ? String(target.address.toString().c_str()) : target.name;
+        m_profile.profileName      = StorageManager::sanitizeFilename(m_profile.deviceName);
+        m_profile.appearance       = target.appearance;
+        m_profile.manufacturerData = target.manufacturerData;
+        m_nextBtnOrder             = 1;
+    }
+    m_linkEncrypted   = false;
+    m_lastLearnedName = "";
+    m_appendNewCount  = 0;
     m_releaseLenByRid.clear();
 
     ui.drawMessage("Connecting...",
@@ -329,7 +378,7 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
                         const char c = static_cast<char>(val[i]);
                         if (c >= 0x20 && c <= 0x7E) gattName += c;
                     }
-                    if (!gattName.isEmpty()) {
+                    if (!gattName.isEmpty() && !m_appendMode) {
                         m_profile.deviceName  = gattName;
                         m_profile.profileName = StorageManager::sanitizeFilename(gattName);
                     }
@@ -347,12 +396,14 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
     }
 
     // Device Information (0x180A): PnP ID (0x2A50)
-    if (NimBLERemoteService* disSvc = m_pClient->getService(NimBLEUUID(static_cast<uint16_t>(0x180A)))) {
-        if (NimBLERemoteCharacteristic* pnpChr = disSvc->getCharacteristic(NimBLEUUID(static_cast<uint16_t>(0x2A50)))) {
-            if (pnpChr->canRead()) {
-                const NimBLEAttValue val = pnpChr->readValue();
-                if (val.size() > 0) {
-                    m_profile.pnpId.assign(val.data(), val.data() + val.size());
+    if (m_profile.pnpId.empty()) {
+        if (NimBLERemoteService* disSvc = m_pClient->getService(NimBLEUUID(static_cast<uint16_t>(0x180A)))) {
+            if (NimBLERemoteCharacteristic* pnpChr = disSvc->getCharacteristic(NimBLEUUID(static_cast<uint16_t>(0x2A50)))) {
+                if (pnpChr->canRead()) {
+                    const NimBLEAttValue val = pnpChr->readValue();
+                    if (val.size() > 0) {
+                        m_profile.pnpId.assign(val.data(), val.data() + val.size());
+                    }
                 }
             }
         }
@@ -374,13 +425,15 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
         return false;
     }
 
-    if (NimBLERemoteCharacteristic* mapChr = hidSvc->getCharacteristic(NimBLEUUID(static_cast<uint16_t>(0x2A4B)))) {
-        if (mapChr->canRead()) {
-            const NimBLEAttValue val = mapChr->readValue();
-            m_profile.reportMap.assign(val.data(), val.data() + val.size());
-            Serial.printf("[LEARN] Report Map (%u bytes): %s\n",
-                          static_cast<unsigned>(m_profile.reportMap.size()),
-                          bytesToHex(m_profile.reportMap).c_str());
+    if (m_profile.reportMap.empty()) {
+        if (NimBLERemoteCharacteristic* mapChr = hidSvc->getCharacteristic(NimBLEUUID(static_cast<uint16_t>(0x2A4B)))) {
+            if (mapChr->canRead()) {
+                const NimBLEAttValue val = mapChr->readValue();
+                m_profile.reportMap.assign(val.data(), val.data() + val.size());
+                Serial.printf("[LEARN] Report Map (%u bytes): %s\n",
+                              static_cast<unsigned>(m_profile.reportMap.size()),
+                              bytesToHex(m_profile.reportMap).c_str());
+            }
         }
     }
 
@@ -461,7 +514,8 @@ void LearnController::renderScanning(UiManager& ui) {
     portEXIT_CRITICAL(&m_mux);
 
     const String badge = scanning ? "SCAN.." : String(snapshot.size()) + " found";
-    ui.beginFrame("Learn: Select Remote", badge, UiManager::kAccentTeal);
+    const String title = m_appendMode ? ("Add: " + m_appendBaseProfile.profileName) : String("Learn: Select Remote");
+    ui.beginFrame(title, badge, UiManager::kAccentTeal);
 
     std::vector<ListItem> items;
     items.reserve(snapshot.size());
@@ -496,10 +550,16 @@ void LearnController::renderWaitPress(UiManager& ui) {
     c.drawString("Press a button on the real remote...", 6, 26);
 
     c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
-    c.drawString("Learned: " + String(m_profile.buttons.size()) + "  Map: " +
-                     String(m_profile.reportMap.size()) + "B",
-                 6,
-                 46);
+    if (m_appendMode) {
+        c.drawString("Buttons: " + String(m_profile.buttons.size()) + " (+" + String(m_appendNewCount) + " new)",
+                     6,
+                     46);
+    } else {
+        c.drawString("Learned: " + String(m_profile.buttons.size()) + "  Map: " +
+                         String(m_profile.reportMap.size()) + "B",
+                     6,
+                     46);
+    }
 
     c.setTextColor(UiManager::kTextWhite, UiManager::kBg);
     if (!m_lastLearnedName.isEmpty()) {
@@ -516,7 +576,24 @@ void LearnController::renderWaitPress(UiManager& ui) {
         c.drawString("Press Fn+S anytime to save", 6, 86);
     }
 
-    ui.drawHintBar("Fn+S:Save JSON  Esc:Main Menu");
+    ui.drawHintBar(m_appendMode ? "Fn+S:Save Update  Esc:Back" : "Fn+S:Save JSON  Esc:Main Menu");
+    ui.present();
+}
+
+void LearnController::renderConfirmMerge(UiManager& ui) {
+    ui.beginFrame("Profile Exists", StorageManager::locationTag(m_conflictLoc), UiManager::kAccentTeal);
+
+    auto& c = ui.canvas();
+    c.setTextSize(1);
+    c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
+    c.drawString(UiManager::truncateText("'" + m_conflictStem + "' already saved", 38), 6, 25);
+
+    std::vector<ListItem> items = {
+        {"1. Merge (Add Buttons)", "Keep old+new", UiManager::kTextGreen, UiManager::kTextCyan},
+        {"2. Overwrite (Replace)", "Replace file", UiManager::kTextOrange, UiManager::kTextYellow},
+    };
+    ui.drawList(items, m_conflictSelIdx, 48, 2);
+    ui.drawHintBar("Up/Dn:Sel  Ent:OK  Esc:Rename");
     ui.present();
 }
 
@@ -603,13 +680,39 @@ bool LearnController::update(UiManager& ui, StorageManager& storage) {
                 portENTER_CRITICAL(&m_mux);
                 m_captureEnabled = false;
                 portEXIT_CRITICAL(&m_mux);
-                m_inputText = StorageManager::sanitizeFilename(m_profile.profileName);
-                m_state     = State::NAME_REMOTE;
-                ui.drawTextPrompt("Save Remote Profile",
-                                  String("Target: ") + storage.backendName() + " (/sybr/remotes/)",
-                                  m_inputText,
-                                  "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
-                                  UiManager::kAccentTeal);
+                if (m_appendMode) {
+                    String savedPath;
+                    if (storage.saveProfileToStem(m_appendFileStem, m_appendLocation, m_profile, savedPath)) {
+                        m_appendBaseProfile = m_profile;
+                        m_savedPath         = savedPath;
+                        m_state             = State::SAVE_OK;
+                        ui.drawMessage("Profile Updated!",
+                                       savedPath,
+                                       String(StorageManager::locationName(m_appendLocation)) + ": " +
+                                           String(m_profile.buttons.size()) + " btns (+" + String(m_appendNewCount) +
+                                           " new)",
+                                       "",
+                                       "Press any key to continue",
+                                       UiManager::kTextGreen);
+                    } else {
+                        m_savedPath = "";
+                        m_state     = State::SAVE_OK;
+                        ui.drawMessage("Save Failed!",
+                                       "Could not write JSON file",
+                                       String(StorageManager::locationName(m_appendLocation)) + " (low space?)",
+                                       "",
+                                       "Press any key to continue",
+                                       UiManager::kTextRed);
+                    }
+                } else {
+                    m_inputText = StorageManager::sanitizeFilename(m_profile.profileName);
+                    m_state     = State::NAME_REMOTE;
+                    ui.drawTextPrompt("Save Remote Profile",
+                                      String("Target: ") + storage.backendName() + " (/sybr/remotes/)",
+                                      m_inputText,
+                                      "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                      UiManager::kAccentTeal);
+                }
                 break;
             }
 
@@ -771,6 +874,7 @@ bool LearnController::update(UiManager& ui, StorageManager& storage) {
 
                 m_pendingBtn.addedOrder = m_nextBtnOrder++;
                 m_profile.buttons.push_back(m_pendingBtn);
+                m_appendNewCount++;
                 m_lastLearnedName = m_pendingBtn.name +
                                     (m_pendingBtn.keyLabel.isEmpty() ? "" : " [" + m_pendingBtn.keyLabel + "]");
                 Serial.printf("[LEARN] Added button '%s' key=%s\n",
@@ -813,7 +917,19 @@ bool LearnController::update(UiManager& ui, StorageManager& storage) {
             }
 
             if (snap.justEnter) {
-                m_profile.profileName = StorageManager::sanitizeFilename(m_inputText);
+                const String    safeStem = StorageManager::sanitizeFilename(m_inputText);
+                StorageLocation existingLoc;
+                if (storage.findProfileLocation(safeStem, existingLoc)) {
+                    m_conflictStem   = safeStem;
+                    m_conflictLoc    = existingLoc;
+                    m_conflictSelIdx = 0;
+                    m_state          = State::CONFIRM_MERGE;
+                    ui.resetInputEdgeState();
+                    renderConfirmMerge(ui);
+                    break;
+                }
+
+                m_profile.profileName = safeStem;
                 String savedPath;
                 if (storage.saveProfile(m_profile, savedPath)) {
                     m_savedPath = savedPath;
@@ -844,6 +960,140 @@ bool LearnController::update(UiManager& ui, StorageManager& storage) {
                                   m_inputText,
                                   "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
                                   UiManager::kAccentTeal);
+            }
+            break;
+        }
+
+        case State::CONFIRM_MERGE: {
+            if (snap.navBack() || snap.navFnEsc()) {
+                m_state = State::NAME_REMOTE;
+                ui.resetInputEdgeState();
+                ui.drawTextPrompt("Save Remote Profile",
+                                  String("Target: ") + storage.backendName() + " (/sybr/remotes/)",
+                                  m_inputText,
+                                  "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                  UiManager::kAccentTeal);
+                break;
+            }
+            if (snap.navUp() || snap.navDown()) {
+                m_conflictSelIdx = (m_conflictSelIdx == 0) ? 1 : 0;
+                renderConfirmMerge(ui);
+                break;
+            }
+
+            int chosen = -1;
+            if (snap.isJustPressed(1, 0)) {
+                chosen = 0;
+            } else if (snap.isJustPressed(2, 0)) {
+                chosen = 1;
+            } else if (snap.navEnter()) {
+                chosen = m_conflictSelIdx;
+            }
+
+            if (chosen == 0) {  // Merge (Add Buttons)
+                RemoteProfile merged;
+                if (!storage.loadProfile(m_conflictStem, m_conflictLoc, merged)) {
+                    m_state = State::SAVE_OK;
+                    ui.drawMessage("Merge Failed!",
+                                   "Could not read existing profile",
+                                   m_conflictStem,
+                                   "",
+                                   "Press any key to continue",
+                                   UiManager::kTextRed);
+                    break;
+                }
+
+                for (const auto& r : m_profile.inputReports) {
+                    bool seen = false;
+                    for (const auto& er : merged.inputReports) {
+                        if (er.reportId == r.reportId) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) {
+                        merged.inputReports.push_back(r);
+                    }
+                }
+                if (merged.reportMap.empty()) merged.reportMap = m_profile.reportMap;
+                if (merged.pnpId.empty()) merged.pnpId = m_profile.pnpId;
+                if (merged.manufacturerData.empty()) merged.manufacturerData = m_profile.manufacturerData;
+
+                uint32_t nextOrder = 1;
+                for (const auto& b : merged.buttons) {
+                    if (b.addedOrder >= nextOrder) {
+                        nextOrder = b.addedOrder + 1;
+                    }
+                }
+
+                const size_t addedCount = m_profile.buttons.size();
+                for (auto newBtn : m_profile.buttons) {
+                    if (newBtn.keyX >= 0) {
+                        for (auto& existing : merged.buttons) {
+                            if (existing.keyX == newBtn.keyX && existing.keyY == newBtn.keyY &&
+                                existing.keyFn == newBtn.keyFn) {
+                                existing.keyX     = -1;
+                                existing.keyY     = -1;
+                                existing.keyFn    = false;
+                                existing.keyLabel = "";
+                            }
+                        }
+                    }
+                    newBtn.addedOrder = nextOrder++;
+                    merged.buttons.push_back(newBtn);
+                }
+
+                String savedPath;
+                if (storage.saveProfileToStem(m_conflictStem, m_conflictLoc, merged, savedPath)) {
+                    m_profile           = merged;
+                    m_nextBtnOrder      = nextOrder;
+                    m_appendMode        = true;
+                    m_appendFileStem    = m_conflictStem;
+                    m_appendLocation    = m_conflictLoc;
+                    m_appendBaseProfile = merged;
+                    m_appendNewCount    = addedCount;
+                    m_savedPath         = savedPath;
+                    m_state             = State::SAVE_OK;
+                    ui.drawMessage("Profile Merged!",
+                                   savedPath,
+                                   String(StorageManager::locationName(m_conflictLoc)) + ": " +
+                                       String(merged.buttons.size()) + " btns (+" + String(addedCount) + " new)",
+                                   "",
+                                   "Press any key to continue",
+                                   UiManager::kTextGreen);
+                } else {
+                    m_savedPath = "";
+                    m_state     = State::SAVE_OK;
+                    ui.drawMessage("Save Failed!",
+                                   "Could not write merged profile",
+                                   String(StorageManager::locationName(m_conflictLoc)) + " (low space?)",
+                                   "",
+                                   "Press any key to continue",
+                                   UiManager::kTextRed);
+                }
+            } else if (chosen == 1) {  // Overwrite
+                m_profile.profileName = m_conflictStem;
+                String savedPath;
+                if (storage.saveProfileToStem(m_conflictStem, m_conflictLoc, m_profile, savedPath)) {
+                    m_savedPath = savedPath;
+                    m_state     = State::SAVE_OK;
+                    ui.drawMessage("Profile Saved!",
+                                   savedPath,
+                                   String(StorageManager::locationName(m_conflictLoc)) + " (" +
+                                       String(m_profile.buttons.size()) + " btns)",
+                                   "",
+                                   "Press any key to continue",
+                                   UiManager::kTextGreen);
+                } else {
+                    m_savedPath = "";
+                    m_state     = State::SAVE_OK;
+                    ui.drawMessage("Save Failed!",
+                                   "Could not write JSON file",
+                                   String(StorageManager::locationName(m_conflictLoc)) + " (low space?)",
+                                   "",
+                                   "Press any key to continue",
+                                   UiManager::kTextRed);
+                }
             }
             break;
         }

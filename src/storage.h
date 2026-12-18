@@ -68,6 +68,7 @@ class StorageManager {
 
     std::vector<String>        listRemotes();
     std::vector<RemoteSummary> listRemoteSummaries(RemoteSortMode sortMode);
+    bool                       findProfileLocation(const String& fileStem, StorageLocation& outLoc);
     bool                       loadProfile(const String& fileStem, RemoteProfile& out);
     bool                       loadProfile(const String& fileStem, StorageLocation loc, RemoteProfile& out);
     bool                       saveProfile(RemoteProfile& profile, String& outPath);

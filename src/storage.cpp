@@ -482,6 +482,20 @@ std::vector<String> StorageManager::listRemotes() {
     return names;
 }
 
+bool StorageManager::findProfileLocation(const String& fileStem, StorageLocation& outLoc) {
+    const String safeStem = sanitizeFilename(fileStem);
+    const String path     = String(kRemotesDir) + "/" + safeStem + ".json";
+    if (m_useSd && SD.exists(path)) {
+        outLoc = StorageLocation::SD;
+        return true;
+    }
+    if (m_littleFsOk && LittleFS.exists(path)) {
+        outLoc = StorageLocation::FLASH;
+        return true;
+    }
+    return false;
+}
+
 void StorageManager::collectRemotesFrom(StorageLocation loc, std::vector<RemoteSummary>& out) {
     fs::FS* fs = fsFor(loc);
     if (!fs || !fs->exists(kRemotesDir)) {

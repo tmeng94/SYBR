@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Convert 24-bit uncompressed BMP screenshots captured on Cardputer ADV (Fn + P)
+Convert 24-bit uncompressed BMP screenshots captured on Cardputer-Adv (Fn + P)
 into crisp nearest-neighbor upscaled PNG images for GitHub READMEs & docs.
 
 Usage:

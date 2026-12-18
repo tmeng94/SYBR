@@ -213,10 +213,11 @@ int EmulateController::getBatteryPercent() const {
 
 void EmulateController::start(UiManager& ui, StorageManager& storage) {
     Serial.println("[EMU] Entering Emulate Mode");
-    m_state         = State::SELECT_PROFILE;
-    m_sortMode      = storage.getRemoteSortMode();
-    m_profileSelIdx = 0;
-    m_listNotice    = "";
+    m_state              = State::SELECT_PROFILE;
+    m_sortMode           = storage.getRemoteSortMode();
+    m_profileSelIdx      = 0;
+    m_listNotice         = "";
+    m_pendingAppendLearn = false;
     refreshProfileList(storage);
     ui.resetInputEdgeState();
     renderProfileList(ui, storage);
@@ -224,6 +225,17 @@ void EmulateController::start(UiManager& ui, StorageManager& storage) {
 
 void EmulateController::stop() {
     stopHidServer();
+}
+
+bool EmulateController::consumeAppendLearnRequest(String& outStem, StorageLocation& outLoc, RemoteProfile& outProfile) {
+    if (!m_pendingAppendLearn) {
+        return false;
+    }
+    m_pendingAppendLearn = false;
+    outStem              = m_pendingAppendStem;
+    outLoc               = m_pendingAppendLoc;
+    outProfile           = m_pendingAppendProfile;
+    return true;
 }
 
 void EmulateController::refreshProfileList(StorageManager& storage) {
@@ -856,12 +868,16 @@ void EmulateController::renderActionMenu(UiManager& ui, StorageManager& storage)
 
     std::vector<ListItem> items;
     const bool            hasButtons = !m_profile.buttons.empty();
+    const bool            isSaved    = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
     if (hasButtons) {
         items.push_back({"1. Remap Key", m_profile.buttons[m_btnSelIdx].keyLabel, UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"2. Rename Button", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"3. Move Button Up/Down", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"4. Sort Buttons: A-Z", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"5. Sort Buttons: Last Added", "", UiManager::kTextWhite, UiManager::kTextCyan});
+    }
+    if (isSaved) {
+        items.push_back({"Learn More Buttons", "Add", UiManager::kTextGreen, UiManager::kTextCyan});
     }
     if (isLiveBle()) {
         items.push_back({"Unpair This Profile", "", UiManager::kTextOrange, UiManager::kTextOrange});
@@ -870,7 +886,7 @@ void EmulateController::renderActionMenu(UiManager& ui, StorageManager& storage)
     } else {
         items.push_back({"New Profile MAC", "", UiManager::kTextYellow, UiManager::kTextYellow});
     }
-    if (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty()) {
+    if (isSaved) {
         if (m_loadedLocation == StorageLocation::SD) {
             items.push_back({"Move to Flash", String(storage.flashFreeBytes() / 1024) + "KB", UiManager::kTextGreen, UiManager::kTextCyan});
         } else {
@@ -1152,17 +1168,17 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 break;
             }
 
-            const bool hasButtons  = !m_profile.buttons.empty();
-            const bool live        = isLiveBle();
-            const bool canMoveLoc  = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
-            const int  baseIdx     = hasButtons ? 5 : 0;
-            const int  unpairIdx   = live ? baseIdx : -1;
-            const int  newMacIdx   = live ? (baseIdx + 1) : baseIdx;
-            const int  clearAllIdx = live ? (baseIdx + 2) : -1;
-            const int  afterSecIdx = newMacIdx + (live ? 2 : 1);
-            const int  moveIdx     = canMoveLoc ? afterSecIdx : -1;
-            const int  helpIdx     = afterSecIdx + (canMoveLoc ? 1 : 0);
-            const int  totalAction = helpIdx + 1;
+            const bool hasButtons   = !m_profile.buttons.empty();
+            const bool isSaved      = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
+            const bool live         = isLiveBle();
+            int        cursor       = hasButtons ? 5 : 0;
+            const int  learnMoreIdx = isSaved ? cursor++ : -1;
+            const int  unpairIdx    = live ? cursor++ : -1;
+            const int  newMacIdx    = cursor++;
+            const int  clearAllIdx  = live ? cursor++ : -1;
+            const int  moveIdx      = isSaved ? cursor++ : -1;
+            const int  helpIdx      = cursor++;
+            const int  totalAction  = cursor;
 
             if (snap.navUp() && totalAction > 0) {
                 m_actionSelIdx = (m_actionSelIdx > 0) ? (m_actionSelIdx - 1) : (totalAction - 1);
@@ -1233,6 +1249,13 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     m_state = m_returnState;
                     ui.resetInputEdgeState();
                     renderEmulatingOrEdit(ui);
+                } else if (isSaved && m_actionSelIdx == learnMoreIdx) {
+                    stopHidServer();
+                    m_pendingAppendLearn   = true;
+                    m_pendingAppendStem    = m_loadedFileStem;
+                    m_pendingAppendLoc     = m_loadedLocation;
+                    m_pendingAppendProfile = m_profile;
+                    return false;
                 } else if (live && m_actionSelIdx == unpairIdx) {
                     unpairThisProfile(ui, storage);
                     m_state = State::EMULATING;
@@ -1258,7 +1281,7 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     m_state = State::EMULATING;
                     ui.resetInputEdgeState();
                     renderEmulatingOrEdit(ui);
-                } else if (canMoveLoc && m_actionSelIdx == moveIdx) {
+                } else if (isSaved && m_actionSelIdx == moveIdx) {
                     const StorageLocation targetLoc =
                         (m_loadedLocation == StorageLocation::SD) ? StorageLocation::FLASH : StorageLocation::SD;
                     String msg;

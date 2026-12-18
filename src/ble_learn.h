@@ -19,8 +19,15 @@ struct ScannedDeviceInfo {
 class LearnController {
   public:
     void start(UiManager& ui, StorageManager& storage);
+    void startAppend(UiManager&           ui,
+                     StorageManager&      storage,
+                     const String&        fileStem,
+                     StorageLocation      loc,
+                     const RemoteProfile& existingProfile);
     bool update(UiManager& ui, StorageManager& storage);
     void stop();
+
+    bool wantsReturnToEmulate() const { return m_returnToEmulate; }
 
     void onScanResult(const NimBLEAdvertisedDevice* dev);
     void onScanEnded();
@@ -36,14 +43,17 @@ class LearnController {
         NAME_BUTTON,
         BIND_KEY,
         NAME_REMOTE,
+        CONFIRM_MERGE,
         SAVE_OK,
     };
 
+    void initCentralAndScan(UiManager& ui, const String& initTitle, const String& initSub);
     void startScan();
     bool connectAndCapture(UiManager& ui, const ScannedDeviceInfo& target);
     void disconnectClient();
     void renderScanning(UiManager& ui);
     void renderWaitPress(UiManager& ui);
+    void renderConfirmMerge(UiManager& ui);
 
     State m_state = State::SCANNING;
 
@@ -76,4 +86,14 @@ class LearnController {
     String        m_savedPath;
     uint32_t      m_nextBtnOrder = 1;
     uint32_t      m_lastUiMs     = 0;
+
+    bool            m_appendMode       = false;
+    bool            m_returnToEmulate  = false;
+    String          m_appendFileStem;
+    StorageLocation m_appendLocation   = StorageLocation::SD;
+    RemoteProfile   m_appendBaseProfile;
+    size_t          m_appendNewCount   = 0;
+    String          m_conflictStem;
+    StorageLocation m_conflictLoc      = StorageLocation::SD;
+    int             m_conflictSelIdx   = 0;
 };

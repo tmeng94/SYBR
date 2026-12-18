@@ -203,15 +203,28 @@ void loop() {
 
         case AppMode::LEARN: {
             if (!g_learn.update(g_ui, g_storage)) {
-                returnToMainMenu();
+                if (g_learn.wantsReturnToEmulate()) {
+                    enterEmulateMode();
+                } else {
+                    returnToMainMenu();
+                }
             }
             break;
         }
 
         case AppMode::EMULATE: {
             if (!g_emulate.update(g_ui, g_storage)) {
-                g_emulate.stop();
-                returnToMainMenu();
+                String          stem;
+                StorageLocation loc = StorageLocation::SD;
+                RemoteProfile   baseProfile;
+                if (g_emulate.consumeAppendLearnRequest(stem, loc, baseProfile)) {
+                    g_emulate.stop();
+                    g_mode = AppMode::LEARN;
+                    g_learn.startAppend(g_ui, g_storage, stem, loc, baseProfile);
+                } else {
+                    g_emulate.stop();
+                    returnToMainMenu();
+                }
             }
             break;
         }
