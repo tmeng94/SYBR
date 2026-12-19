@@ -71,6 +71,11 @@ class StorageManager {
     RemoteSortMode getRemoteSortMode();
     void           setRemoteSortMode(RemoteSortMode mode);
 
+    String   getFallbackDeviceName();
+    void     setFallbackDeviceName(const String& name);
+    uint16_t getFallbackAppearance();
+    void     setFallbackAppearance(uint16_t appearance);
+
     std::array<uint8_t, 6> getOrCreateProfileMac(const String& profileKey);
     std::array<uint8_t, 6> regenerateProfileMac(const String& profileKey);
     bool                   getProfileBondedPeer(const String& profileKey, uint8_t outVal[6], uint8_t& outType);

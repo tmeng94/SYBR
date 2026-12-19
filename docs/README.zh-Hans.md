@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="../assets/cover.png" alt="SYBR — Save Your Bluetooth Remotes" width="720" />
+
 # SYBR — Save Your Bluetooth Remotes
 
 **专为 M5Stack Cardputer-Adv 打造的独立蓝牙遥控器克隆与模拟工具**
@@ -23,13 +25,13 @@
 ## 核心功能
 
 - **模式 1 — 学习遥控器：**
-  - 扫描周围蓝牙设备，并将蓝牙遥控器优先排在列表最前面。
-  - 自动处理需要配对的遥控器，对免配对遥控器也能直接读取使用。
+  - 扫描周围蓝牙设备时实时显示发现结果（无需等待整个扫描结束），并将蓝牙遥控器优先排在列表最前面。
+  - 自动处理需要配对的遥控器，对较老的遥控器自动回退至 Legacy BLE 配对，免配对遥控器也能直接读取；当遥控器未处于配对模式时会给出更清晰的提示。
   - 简单直观的录制流程：按一下实体遥控器按键 -> 给按钮起名 -> 按一下你想绑定的 Cardputer-Adv 键盘按键。
   - **随时补充新按键：** 之后漏学了按键也没关系 —— 可直接在操作菜单里点击 **Learn More Buttons** 继续往原有配置里添加按键，或在保存同名配置时选择 **Merge (Add Buttons)** 合并保留旧按键。
 - **模式 2 — 模拟遥控器：**
   - 为电视或机顶盒呈现干净、标准的蓝牙遥控器设备信息，配对更稳定可靠。
-  - 内置通用标准遥控器 **Standard HID Fallback**（开箱即用的标准键盘 + 多媒体控制按键），适合在 Fire TV“其他蓝牙设备”等菜单下快速配对。
+  - 内置通用标准遥控器 **Standard HID Fallback**，提供 **37 个统一 Android TV 与多媒体按键**（方向键、播放/音量、频道 +/-、节目单、搜索、信息、字幕、红绿黄蓝彩键及数字 0–9），并支持自定义广播蓝牙名称 **Edit BLE Name**（≤18 字符直接放入主广播包）、设备类型 **BLE Type**（`Keyboard` / `Remote` / `HID`）以及 **Save as Profile**（另存为独立配置与独立蓝牙地址）。
   - 与 Android TV、Google TV、Fire TV、电脑、手机和平板顺畅配对与自动回连。
   - 两种操作视图（按 **`OPT`** 随时切换）：
     - **`[KEYS]` 快捷键模式：** 直接按你绑定的 Cardputer-Adv 键盘快捷键，按下发送、松开自动释放。
@@ -68,7 +70,7 @@
 如果你的 Cardputer-Adv 已经安装了 **bmorcelli 的 Launcher**：
 1. 前往 [GitHub Releases](https://github.com/tmeng94/SYBR/releases) 页面下载 **`SYBR-Cardputer-Adv-Launcher.bin`**。
 2. 将该 `.bin` 文件复制到 microSD 卡（如 `/apps/` 目录或根目录）。
-3. 插入 microSD 卡开机进入 Launcher，选中 `SYBR-Cardputer-Adv-Launcher.bin` 即可启动！主页左上角会显示 **SYBR v1.1.0**。
+3. 插入 microSD 卡开机进入 Launcher，选中 `SYBR-Cardputer-Adv-Launcher.bin` 即可启动！主页左上角会显示 **SYBR v1.2.0**。
 
 ### 方式二：M5Burner、网页刷机工具或 `esptool` 烧录（独立固件安装）
 如果你没有使用 Launcher，希望直接把 SYBR 刷入设备：
@@ -119,7 +121,7 @@ pio device monitor -b 115200
 3. 在电视 / 机顶盒 / 手机 / 电脑的蓝牙设置中搜索并配对新设备。
 4. 当屏幕状态栏显示 **`PAIRED`**（`Connected & Paired`）后，即可在 **`[KEYS]`** 模式下直接按键遥控，或按 **`OPT`** 切换到 **`[LIST]`** 列表模式按回车触发任意按键。
 
-> **小提示：** 在配置文件列表界面直接按 **`Tab`**，无需开启蓝牙广播即可离线修改绑定键位、重命名、调整按钮顺序、补充新按键或在 SD 卡与内置 Flash 间迁移。
+> **小提示：** 在配置文件列表界面直接按 **`Tab`**，无需开启蓝牙广播即可离线修改已保存配置或 **Standard HID Fallback**（修改蓝牙名称、设备类型、另存为独立配置、重映射键位、重命名、调整顺序、补充新按键或迁移存储）。
 
 | 等待配对（`PAIRING`） | 已连接并正常遥控（`PAIRED`） |
 | :---: | :---: |
@@ -141,6 +143,9 @@ pio device monitor -b 115200
   - **Remap Key：** 重新绑定按钮对应的 Cardputer-Adv 按键。
   - **Rename Button：** 修改按钮显示名称（支持大小写）。
   - **Move Button Up / Down / Sort A–Z / Sort Last Added：** 调整按钮排序。
+  - **Edit BLE Name：** 修改对外广播的蓝牙名称（支持已保存配置与 **Standard HID Fallback**；≤18 字符直接写入主广播包）。
+  - **BLE Type：** 在 **`Keyboard`**、**`Remote`** 与 **`HID`** 之间切换广播设备类型。
+  - **Save as Profile：** 将自定义的 **Standard HID Fallback** 另存为独立 `.json` 配置（拥有专属蓝牙地址）。
   - **Learn More Buttons：** 重新连接实体遥控器为当前配置补充新按键。
   - **Unpair This Profile / New MAC & Unpair：** 仅解除当前配置的配对或更换新蓝牙地址。
   - **Forget ALL Devices：** 清除所有保存的 SYBR 蓝牙配对记录。
@@ -171,7 +176,7 @@ pio device monitor -b 115200
 | **学习模式** | **`Fn + Esc`** | 安全退出学习模式 |
 | **遥控器列表** | **`m`** | 在 microSD 与内置 Flash 之间移动选中配置 |
 | **遥控器列表** | **`S`** | 切换排序方式（`A–Z` / `最近修改`） |
-| **遥控器列表** | **`Tab`** | 离线编辑该配置文件的按键映射与顺序 |
+| **遥控器列表** | **`Tab`** | 离线编辑选中配置或 **Standard HID Fallback** |
 | **模拟模式** | **`OPT`** | 切换 **`[KEYS]`（快捷键）** 与 **`[LIST]`（列表）** 模式 |
 | **模拟模式** | **`Tab`** 或 **`Fn + Tab`** | 打开操作菜单（重映射、改名、加按键、迁移、解绑、帮助） |
 | **模拟模式** | 长按 **`Fn + Bksp`**（3 秒） | 仅解绑当前配置并重新进入配对状态 |

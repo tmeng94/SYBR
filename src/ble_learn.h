@@ -10,9 +10,12 @@
 struct ScannedDeviceInfo {
     NimBLEAddress        address;
     String               name;
-    int8_t               rssi   = -127;
-    bool                 hasHid = false;
-    uint16_t             appearance = 0x03C0;
+    int8_t               rssi        = -127;
+    bool                 hasHid      = false;
+    uint16_t             appearance  = 0x03C0;
+    uint8_t              advType     = 0;
+    uint8_t              addrType    = 0;
+    bool                 connectable = true;
     std::vector<uint8_t> manufacturerData;
 };
 

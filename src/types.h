@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-static constexpr const char* kAppVersion = "v1.1.0";
+static constexpr const char* kAppVersion = "v1.2.0";
 
 struct InputReportInfo {
     uint8_t reportId = 0;
@@ -263,21 +263,50 @@ inline RemoteProfile buildStandardHidFallbackProfile() {
         p.buttons.push_back(b);
     };
 
+    // Core Navigation & Power
     addKbd("Up", 0x52, 11, 2, "Up(;)");
     addKbd("Down", 0x51, 11, 3, "Dn(.)");
     addKbd("Left", 0x50, 10, 3, "Lt(,)");
     addKbd("Right", 0x4F, 12, 3, "Rt(/)");
-    addKbd("OK/Enter", 0x28, 13, 2, "Enter");
-    addKbd("Back/Esc", 0x29, 13, 0, "Bksp");
-
-    addConsumer("Home", 0x0223, 6, 2, "h");
-    addConsumer("AC Back", 0x0224, 7, 3, "b");
-    addConsumer("Menu", 0x0040, 9, 3, "m");
-    addConsumer("Play/Pause", 0x00CD, 13, 3, "Space");
-    addConsumer("Vol+", 0x00E9, 12, 0, "=");
-    addConsumer("Vol-", 0x00EA, 11, 0, "-");
-    addConsumer("Mute", 0x00E2, 10, 0, "0");
+    addKbd("OK", 0x28, 13, 2, "Enter");
+    addConsumer("Back", 0x0224, 13, 0, "Bksp");
+    addKbd("Esc", 0x29, 7, 3, "b");
+    addConsumer("Home", 0x0223, 7, 2, "h");
+    addConsumer("Menu", 0x0040, 9, 1, "o");
     addConsumer("Power", 0x0030, 10, 1, "p");
+
+    // Media & Volume
+    addConsumer("Play/Pause", 0x00CD, 13, 3, "Space");
+    addConsumer("Vol Up", 0x00E9, 12, 0, "=");
+    addConsumer("Vol Down", 0x00EA, 11, 0, "-");
+    addConsumer("Mute", 0x00E2, 9, 3, "m");
+    addConsumer("Rewind", 0x00B4, 1, 1, "q");
+    addConsumer("Fast Forward", 0x00B3, 3, 1, "e");
+    addConsumer("Stop", 0x00B7, 4, 3, "x");
+
+    // TV, Guide, Search, Info & Color Keys
+    addConsumer("Channel Up", 0x009C, 12, 1, "]");
+    addConsumer("Channel Down", 0x009D, 11, 1, "[");
+    addConsumer("Guide", 0x008D, 6, 2, "g");
+    addConsumer("Search", 0x0221, 3, 2, "s");
+    addConsumer("Info", 0x0060, 8, 1, "i");
+    addConsumer("Captions", 0x0061, 5, 3, "c");
+    addConsumer("Red", 0x0069, 4, 1, "r");
+    addConsumer("Green", 0x006A, 5, 2, "f");
+    addConsumer("Yellow", 0x006C, 6, 1, "y");
+    addConsumer("Blue", 0x006B, 7, 1, "u");
+
+    // Number Keys (0-9)
+    addKbd("1", 0x1E, 1, 0, "1");
+    addKbd("2", 0x1F, 2, 0, "2");
+    addKbd("3", 0x20, 3, 0, "3");
+    addKbd("4", 0x21, 4, 0, "4");
+    addKbd("5", 0x22, 5, 0, "5");
+    addKbd("6", 0x23, 6, 0, "6");
+    addKbd("7", 0x24, 7, 0, "7");
+    addKbd("8", 0x25, 8, 0, "8");
+    addKbd("9", 0x26, 9, 0, "9");
+    addKbd("0", 0x27, 10, 0, "0");
 
     return p;
 }

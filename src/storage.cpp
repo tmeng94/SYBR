@@ -32,6 +32,10 @@ constexpr const char* kPeersNs          = "sybr_peers";
 constexpr const char* kLegacyPeersNs    = "rb_peers";
 constexpr const char* kKeySortMode      = "remote_sort";
 constexpr const char* kKeySaveSeq       = "save_seq";
+constexpr const char* kKeyFbBleName     = "fb_ble_name";
+constexpr const char* kKeyFbAppear      = "fb_appear";
+constexpr const char* kDefaultFbBleName = "SYBR HID";
+constexpr uint16_t    kDefaultFbAppear  = 0x03C1;
 constexpr size_t      kSpiffsMaxPathLen = 30;
 
 std::array<uint8_t, 6> generateStaticRandomMac() {
@@ -693,6 +697,61 @@ void StorageManager::setRemoteSortMode(RemoteSortMode mode) {
     Preferences prefs;
     if (prefs.begin(kPrefsNs, false)) {
         prefs.putUChar(kKeySortMode, static_cast<uint8_t>(mode));
+        prefs.end();
+    }
+}
+
+String StorageManager::getFallbackDeviceName() {
+    Preferences prefs;
+    if (prefs.begin(kPrefsNs, true)) {
+        String name = prefs.getString(kKeyFbBleName, kDefaultFbBleName);
+        prefs.end();
+        name.trim();
+        if (name.length() > 24) {
+            name = name.substring(0, 24);
+        }
+        if (!name.isEmpty()) {
+            return name;
+        }
+    }
+    return String(kDefaultFbBleName);
+}
+
+void StorageManager::setFallbackDeviceName(const String& name) {
+    String clean = name;
+    clean.trim();
+    if (clean.length() > 24) {
+        clean = clean.substring(0, 24);
+    }
+    Preferences prefs;
+    if (prefs.begin(kPrefsNs, false)) {
+        if (clean.isEmpty() || clean == kDefaultFbBleName) {
+            prefs.remove(kKeyFbBleName);
+        } else {
+            prefs.putString(kKeyFbBleName, clean);
+        }
+        prefs.end();
+    }
+}
+
+uint16_t StorageManager::getFallbackAppearance() {
+    Preferences prefs;
+    if (prefs.begin(kPrefsNs, true)) {
+        const uint16_t val = prefs.getUShort(kKeyFbAppear, kDefaultFbAppear);
+        prefs.end();
+        if (val == 0x03C1 || val == 0x0180 || val == 0x03C0) {
+            return val;
+        }
+    }
+    return kDefaultFbAppear;
+}
+
+void StorageManager::setFallbackAppearance(uint16_t appearance) {
+    const uint16_t valid =
+        (appearance == 0x03C1 || appearance == 0x0180 || appearance == 0x03C0) ? appearance : kDefaultFbAppear;
+    Preferences prefs;
+    if (prefs.begin(kPrefsNs, false)) {
+        prefs.putUShort(kKeyFbAppear, valid);
         prefs.end();
     }
 }

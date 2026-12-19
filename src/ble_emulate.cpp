@@ -169,6 +169,37 @@ String EmulateController::currentProfileKey() const {
     return m_loadedFileStem;
 }
 
+RemoteProfile EmulateController::loadFallbackProfile(StorageManager& storage) const {
+    RemoteProfile p = buildStandardHidFallbackProfile();
+    p.deviceName    = storage.getFallbackDeviceName();
+    p.appearance    = storage.getFallbackAppearance();
+    return p;
+}
+
+const char* EmulateController::appearanceShortName(uint16_t appearance) {
+    switch (appearance) {
+        case 0x03C1:
+            return "Keyboard";
+        case 0x0180:
+            return "Remote";
+        case 0x03C0:
+            return "HID";
+        default:
+            return "Custom";
+    }
+}
+
+uint16_t EmulateController::nextAppearance(uint16_t appearance) {
+    switch (appearance) {
+        case 0x03C1:
+            return 0x0180;
+        case 0x0180:
+            return 0x03C0;
+        default:
+            return 0x03C1;
+    }
+}
+
 void EmulateController::onServerConnect(NimBLEConnInfo& connInfo) {
     m_connected         = true;
     m_connHandle        = connInfo.getConnHandle();
@@ -251,9 +282,10 @@ void EmulateController::renderProfileList(UiManager& ui, StorageManager& storage
     ui.beginFrame("Emulate: Select Profile", badge, UiManager::kAccentBlue);
 
     std::vector<ListItem> items;
-    ListItem fallback;
+    const String          fbName = storage.getFallbackDeviceName();
+    ListItem              fallback;
     fallback.label      = "Standard HID Fallback";
-    fallback.tag        = "Built-in";
+    fallback.tag        = (fbName == "SYBR HID") ? String("Built-in") : fbName;
     fallback.labelColor = UiManager::kTextCyan;
     fallback.tagColor   = UiManager::kTextGreen;
     items.push_back(fallback);
@@ -443,15 +475,22 @@ bool EmulateController::startHidServer(UiManager& ui, StorageManager& storage) {
     advData.setAppearance(appearance);
     advData.addServiceUUID(NimBLEUUID(static_cast<uint16_t>(0x1812)));
 
-    bool mfgPlaced = false;
+    NimBLEAdvertisementData scanData;
+    bool                    nameInAdv = false;
+    bool                    mfgPlaced = false;
+
+    if (!bleName.empty() && (advData.getPayload().size() + 2 + bleName.size() <= 31)) {
+        advData.setName(bleName);
+        nameInAdv = true;
+    } else {
+        scanData.setName(bleName);
+    }
+
     if (!m_profile.manufacturerData.empty() &&
         (advData.getPayload().size() + 2 + m_profile.manufacturerData.size() <= 31)) {
         advData.setManufacturerData(m_profile.manufacturerData);
         mfgPlaced = true;
     }
-
-    NimBLEAdvertisementData scanData;
-    scanData.setName(bleName);
     if (!mfgPlaced && !m_profile.manufacturerData.empty() &&
         (scanData.getPayload().size() + 2 + m_profile.manufacturerData.size() <= 31)) {
         scanData.setManufacturerData(m_profile.manufacturerData);
@@ -482,8 +521,9 @@ bool EmulateController::startHidServer(UiManager& ui, StorageManager& storage) {
     m_holdingUnpair     = false;
     m_lastBattMs        = millis();
 
-    Serial.printf("[EMU] Advertising '%s' at %s (appearance=0x%04X, map=%uB, btns=%u)\n",
+    Serial.printf("[EMU] Advertising '%s' (%s) at %s (appearance=0x%04X, map=%uB, btns=%u)\n",
                   bleName.c_str(),
+                  nameInAdv ? "ADV" : "ScanResp",
                   StorageManager::formatMac(m_activeMac).c_str(),
                   appearance,
                   static_cast<unsigned>(m_profile.reportMap.size()),
@@ -777,10 +817,16 @@ void EmulateController::renderEmulatingOrEdit(UiManager& ui, float bondHoldProgr
     c.setTextSize(1);
 
     if (!live) {
+        const String srcTag = m_profile.isBuiltinFallback ? String("Built-in")
+                                                          : String(StorageManager::locationName(m_loadedLocation));
         c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
-        c.drawString("Offline Edit [" + String(StorageManager::locationName(m_loadedLocation)) + "]", 5, 21);
+        c.drawString(UiManager::truncateText("BLE: " + m_profile.deviceName + " [" + srcTag + "]", 38), 5, 21);
         c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
-        c.drawString("MAC: " + StorageManager::formatMac(m_activeMac), 5, 32);
+        c.drawString(UiManager::truncateText(
+                         String(appearanceShortName(m_profile.appearance)) + " | " + StorageManager::formatMac(m_activeMac),
+                         38),
+                     5,
+                     32);
     } else {
         String statusText;
         if (m_connected) {
@@ -868,13 +914,20 @@ void EmulateController::renderActionMenu(UiManager& ui, StorageManager& storage)
 
     std::vector<ListItem> items;
     const bool            hasButtons = !m_profile.buttons.empty();
-    const bool            isSaved    = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
+    const bool            isFallback = m_profile.isBuiltinFallback;
+    const bool            isSaved    = (!isFallback && !m_loadedFileStem.isEmpty());
     if (hasButtons) {
         items.push_back({"1. Remap Key", m_profile.buttons[m_btnSelIdx].keyLabel, UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"2. Rename Button", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"3. Move Button Up/Down", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"4. Sort Buttons: A-Z", "", UiManager::kTextWhite, UiManager::kTextCyan});
         items.push_back({"5. Sort Buttons: Last Added", "", UiManager::kTextWhite, UiManager::kTextCyan});
+    }
+    items.push_back({"Edit BLE Name", m_profile.deviceName, UiManager::kTextCyan, UiManager::kTextYellow});
+    items.push_back({"BLE Type", appearanceShortName(m_profile.appearance), UiManager::kTextCyan, UiManager::kTextGreen});
+    if (isFallback) {
+        const String saveTag = storage.hasSd() ? String("SD") : (storage.hasFlash() ? String("FL") : String("NoFS"));
+        items.push_back({"Save as Profile", saveTag, UiManager::kTextGreen, UiManager::kTextCyan});
     }
     if (isSaved) {
         items.push_back({"Learn More Buttons", "Add", UiManager::kTextGreen, UiManager::kTextCyan});
@@ -996,7 +1049,17 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     renderProfileList(ui, storage);
                 }
             } else if (snap.justTab) {
-                if (m_profileSelIdx >= 1) {
+                if (m_profileSelIdx == 0) {
+                    m_profile        = loadFallbackProfile(storage);
+                    m_loadedFileStem = "";
+                    m_loadedLocation = StorageLocation::FLASH;
+                    m_activeMac      = storage.getOrCreateProfileMac(currentProfileKey());
+                    m_state          = State::EDIT_BUTTONS;
+                    m_btnSelIdx      = 0;
+                    m_statusNote     = "";
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                } else {
                     m_loadedFileStem = m_profiles[m_profileSelIdx - 1].fileStem;
                     m_loadedLocation = m_profiles[m_profileSelIdx - 1].location;
                     if (storage.loadProfile(m_loadedFileStem, m_loadedLocation, m_profile)) {
@@ -1010,7 +1073,7 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 }
             } else if (snap.navEnter()) {
                 if (m_profileSelIdx == 0) {
-                    m_profile        = buildStandardHidFallbackProfile();
+                    m_profile        = loadFallbackProfile(storage);
                     m_loadedFileStem = "";
                     m_loadedLocation = StorageLocation::FLASH;
                 } else {
@@ -1169,17 +1232,21 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                 break;
             }
 
-            const bool hasButtons   = !m_profile.buttons.empty();
-            const bool isSaved      = (!m_profile.isBuiltinFallback && !m_loadedFileStem.isEmpty());
-            const bool live         = isLiveBle();
-            int        cursor       = hasButtons ? 5 : 0;
-            const int  learnMoreIdx = isSaved ? cursor++ : -1;
-            const int  unpairIdx    = live ? cursor++ : -1;
-            const int  newMacIdx    = cursor++;
-            const int  clearAllIdx  = live ? cursor++ : -1;
-            const int  moveIdx      = isSaved ? cursor++ : -1;
-            const int  helpIdx      = cursor++;
-            const int  totalAction  = cursor;
+            const bool hasButtons     = !m_profile.buttons.empty();
+            const bool isFallback     = m_profile.isBuiltinFallback;
+            const bool isSaved        = (!isFallback && !m_loadedFileStem.isEmpty());
+            const bool live           = isLiveBle();
+            int        cursor         = hasButtons ? 5 : 0;
+            const int  editBleNameIdx = cursor++;
+            const int  bleTypeIdx     = cursor++;
+            const int  saveFbIdx      = isFallback ? cursor++ : -1;
+            const int  learnMoreIdx   = isSaved ? cursor++ : -1;
+            const int  unpairIdx      = live ? cursor++ : -1;
+            const int  newMacIdx      = cursor++;
+            const int  clearAllIdx    = live ? cursor++ : -1;
+            const int  moveIdx        = isSaved ? cursor++ : -1;
+            const int  helpIdx        = cursor++;
+            const int  totalAction    = cursor;
 
             if (snap.navUp() && totalAction > 0) {
                 m_actionSelIdx = (m_actionSelIdx > 0) ? (m_actionSelIdx - 1) : (totalAction - 1);
@@ -1250,6 +1317,43 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
                     m_state = m_returnState;
                     ui.resetInputEdgeState();
                     renderEmulatingOrEdit(ui);
+                } else if (m_actionSelIdx == editBleNameIdx) {
+                    m_inputText = m_profile.deviceName;
+                    m_state     = State::EDIT_BLE_NAME;
+                    ui.drawTextPrompt("Edit BLE Name",
+                                      isFallback ? String("Empty resets to SYBR HID")
+                                                 : ("Current: " + m_profile.deviceName),
+                                      m_inputText,
+                                      "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                      UiManager::kAccentTeal);
+                } else if (m_actionSelIdx == bleTypeIdx) {
+                    m_profile.appearance = nextAppearance(m_profile.appearance);
+                    if (isFallback) {
+                        storage.setFallbackAppearance(m_profile.appearance);
+                    } else {
+                        saveActiveProfile(storage);
+                    }
+                    const String note = String("BLE Type: ") + appearanceShortName(m_profile.appearance);
+                    if (live) {
+                        startHidServer(ui, storage);
+                    }
+                    m_statusNote = note;
+                    Serial.printf("[EMU] %s (0x%04X)\n", note.c_str(), m_profile.appearance);
+                    m_state = m_returnState;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                    m_lastUiMs = now;
+                } else if (isFallback && m_actionSelIdx == saveFbIdx) {
+                    m_inputText = m_profile.deviceName;
+                    if (m_inputText.length() > 20) {
+                        m_inputText = m_inputText.substring(0, 20);
+                    }
+                    m_state = State::SAVE_FALLBACK_PROFILE;
+                    ui.drawTextPrompt("Save as Profile",
+                                      "Creates own MAC & JSON",
+                                      m_inputText,
+                                      "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                      UiManager::kAccentTeal);
                 } else if (isSaved && m_actionSelIdx == learnMoreIdx) {
                     stopHidServer();
                     m_pendingAppendLearn   = true;
@@ -1407,6 +1511,141 @@ bool EmulateController::update(UiManager& ui, StorageManager& storage) {
             if (changed) {
                 ui.drawTextPrompt("Rename Button",
                                   "Old: " + m_profile.buttons[m_btnSelIdx].name,
+                                  m_inputText,
+                                  "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                  UiManager::kAccentTeal);
+            }
+            break;
+        }
+
+        case State::EDIT_BLE_NAME: {
+            if (snap.navFnEsc()) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                break;
+            }
+
+            bool changed = false;
+            if (snap.justTab || (snap.fn && snap.justShift)) {
+                ui.toggleCapsLock();
+                changed = true;
+            }
+            for (char c : snap.typedChars) {
+                if (m_inputText.length() < 24) {
+                    m_inputText += c;
+                    changed = true;
+                }
+            }
+            if (snap.justDel && !m_inputText.isEmpty()) {
+                m_inputText.remove(m_inputText.length() - 1);
+                changed = true;
+            }
+
+            if (snap.justEnter) {
+                m_inputText.trim();
+                bool applied = false;
+                if (m_profile.isBuiltinFallback) {
+                    storage.setFallbackDeviceName(m_inputText);
+                    m_profile.deviceName = storage.getFallbackDeviceName();
+                    applied              = true;
+                } else if (!m_inputText.isEmpty()) {
+                    m_profile.deviceName = m_inputText;
+                    saveActiveProfile(storage);
+                    applied = true;
+                }
+                if (applied) {
+                    const String note = "BLE: " + m_profile.deviceName;
+                    if (isLiveBle()) {
+                        startHidServer(ui, storage);
+                    }
+                    m_statusNote = note;
+                    Serial.printf("[EMU] Updated advertised BLE name => '%s'\n", m_profile.deviceName.c_str());
+                }
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                m_lastUiMs = now;
+                break;
+            }
+
+            if (changed) {
+                ui.drawTextPrompt("Edit BLE Name",
+                                  m_profile.isBuiltinFallback ? String("Empty resets to SYBR HID")
+                                                              : ("Current: " + m_profile.deviceName),
+                                  m_inputText,
+                                  "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
+                                  UiManager::kAccentTeal);
+            }
+            break;
+        }
+
+        case State::SAVE_FALLBACK_PROFILE: {
+            if (snap.navFnEsc()) {
+                m_state = m_returnState;
+                ui.resetInputEdgeState();
+                renderEmulatingOrEdit(ui);
+                break;
+            }
+
+            bool changed = false;
+            if (snap.justTab || (snap.fn && snap.justShift)) {
+                ui.toggleCapsLock();
+                changed = true;
+            }
+            for (char c : snap.typedChars) {
+                if (m_inputText.length() < 20) {
+                    m_inputText += c;
+                    changed = true;
+                }
+            }
+            if (snap.justDel && !m_inputText.isEmpty()) {
+                m_inputText.remove(m_inputText.length() - 1);
+                changed = true;
+            }
+
+            if (snap.justEnter) {
+                m_inputText.trim();
+                if (m_inputText.isEmpty()) {
+                    m_state = m_returnState;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                    break;
+                }
+                RemoteProfile copy     = m_profile;
+                copy.isBuiltinFallback = false;
+                copy.profileName       = m_inputText;
+                String outPath;
+                if (storage.saveProfile(copy, outPath)) {
+                    m_profile        = copy;
+                    m_loadedFileStem = StorageManager::sanitizeFilename(copy.profileName);
+                    m_loadedLocation = storage.defaultSaveLocation();
+                    m_activeMac      = storage.getOrCreateProfileMac(currentProfileKey());
+                    const String note = "Saved: " + copy.profileName;
+                    if (isLiveBle()) {
+                        startHidServer(ui, storage);
+                    }
+                    m_statusNote = note;
+                    Serial.printf("[EMU] Saved fallback profile as '%s' (%s)\n",
+                                  copy.profileName.c_str(),
+                                  outPath.c_str());
+                    m_state = m_returnState;
+                    ui.resetInputEdgeState();
+                    renderEmulatingOrEdit(ui);
+                    m_lastUiMs = now;
+                } else {
+                    const String reason = storage.hasSd() ? String("SD write failed")
+                                                          : (storage.flashUnavailableReason().isEmpty()
+                                                                 ? String("Flash storage unavailable")
+                                                                 : storage.flashUnavailableReason());
+                    showNotice(ui, m_returnState, "Save Failed", copy.profileName, reason, UiManager::kTextRed);
+                }
+                break;
+            }
+
+            if (changed) {
+                ui.drawTextPrompt("Save as Profile",
+                                  "Creates own MAC & JSON",
                                   m_inputText,
                                   "Tab:CAPS Aa:Shift Ent:OK Fn+Esc:Back",
                                   UiManager::kAccentTeal);

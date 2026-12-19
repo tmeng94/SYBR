@@ -3,9 +3,32 @@
 #include <algorithm>
 
 namespace {
+const char* advTypeName(uint8_t advType) {
+    switch (advType) {
+        case BLE_HCI_ADV_RPT_EVTYPE_ADV_IND:
+            return "ADV_IND";
+        case BLE_HCI_ADV_RPT_EVTYPE_DIR_IND:
+            return "DIR_IND";
+        case BLE_HCI_ADV_RPT_EVTYPE_SCAN_IND:
+            return "SCAN_IND";
+        case BLE_HCI_ADV_RPT_EVTYPE_NONCONN_IND:
+            return "NONCONN";
+        case BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP:
+            return "SCAN_RSP";
+        default:
+            return "OTHER";
+    }
+}
+
 class LearnScanCallbacks : public NimBLEScanCallbacks {
   public:
     explicit LearnScanCallbacks(LearnController* owner) : m_owner(owner) {}
+
+    void onDiscovered(const NimBLEAdvertisedDevice* advertisedDevice) override {
+        if (m_owner && advertisedDevice) {
+            m_owner->onScanResult(advertisedDevice);
+        }
+    }
 
     void onResult(const NimBLEAdvertisedDevice* advertisedDevice) override {
         if (m_owner && advertisedDevice) {
@@ -108,6 +131,7 @@ void LearnController::initCentralAndScan(UiManager& ui, const String& initTitle,
     m_pScan   = NimBLEDevice::getScan();
     m_pScan->setScanCallbacks(m_pScanCb, true);
     m_pScan->setActiveScan(true);
+    m_pScan->setScanResponseTimeout(300);
     m_pScan->setInterval(45);
     m_pScan->setWindow(30);
     m_pScan->setMaxResults(0);
@@ -168,10 +192,13 @@ void LearnController::startScan() {
 
 void LearnController::onScanResult(const NimBLEAdvertisedDevice* dev) {
     ScannedDeviceInfo info;
-    info.address    = dev->getAddress();
-    info.rssi       = dev->getRSSI();
-    info.hasHid     = dev->isAdvertisingService(NimBLEUUID(static_cast<uint16_t>(0x1812)));
-    info.appearance = dev->haveAppearance() ? dev->getAppearance() : 0x03C0;
+    info.address     = dev->getAddress();
+    info.rssi        = dev->getRSSI();
+    info.hasHid      = dev->isAdvertisingService(NimBLEUUID(static_cast<uint16_t>(0x1812)));
+    info.appearance  = dev->haveAppearance() ? dev->getAppearance() : 0x03C0;
+    info.advType     = dev->getAdvType();
+    info.addrType    = dev->getAddressType();
+    info.connectable = dev->isConnectable();
 
     if (dev->haveName()) {
         info.name = String(dev->getName().c_str());
@@ -181,12 +208,21 @@ void LearnController::onScanResult(const NimBLEAdvertisedDevice* dev) {
         info.manufacturerData.assign(mfg.begin(), mfg.end());
     }
 
+    bool              shouldLog = false;
+    ScannedDeviceInfo logInfo;
+
     portENTER_CRITICAL(&m_mux);
     bool updated = false;
     for (auto& existing : m_devices) {
         if (existing.address == info.address) {
-            existing.rssi   = info.rssi;
-            existing.hasHid = existing.hasHid || info.hasHid;
+            const bool gainedName = existing.name.isEmpty() && !info.name.isEmpty();
+            const bool gainedHid  = !existing.hasHid && info.hasHid;
+            existing.rssi         = info.rssi;
+            existing.hasHid       = existing.hasHid || info.hasHid;
+            existing.connectable  = existing.connectable || info.connectable;
+            if (info.advType != BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP) {
+                existing.advType = info.advType;
+            }
             if (!info.name.isEmpty()) {
                 existing.name = info.name;
             }
@@ -196,12 +232,20 @@ void LearnController::onScanResult(const NimBLEAdvertisedDevice* dev) {
             if (!info.manufacturerData.empty()) {
                 existing.manufacturerData = info.manufacturerData;
             }
+            if ((gainedName || gainedHid) && (existing.hasHid || !existing.name.isEmpty())) {
+                shouldLog = true;
+                logInfo   = existing;
+            }
             updated = true;
             break;
         }
     }
     if (!updated && m_devices.size() < 40) {
         m_devices.push_back(info);
+        if (info.hasHid || !info.name.isEmpty()) {
+            shouldLog = true;
+            logInfo   = info;
+        }
     }
 
     std::sort(m_devices.begin(), m_devices.end(), [](const ScannedDeviceInfo& a, const ScannedDeviceInfo& b) {
@@ -211,6 +255,19 @@ void LearnController::onScanResult(const NimBLEAdvertisedDevice* dev) {
         return a.rssi > b.rssi;
     });
     portEXIT_CRITICAL(&m_mux);
+
+    if (shouldLog) {
+        Serial.printf("[LEARN] Scan: %s (t=%u) rssi=%d hid=%d adv=%s conn=%d app=0x%04X name='%s' mfg=%s\n",
+                      logInfo.address.toString().c_str(),
+                      static_cast<unsigned>(logInfo.addrType),
+                      static_cast<int>(logInfo.rssi),
+                      logInfo.hasHid ? 1 : 0,
+                      advTypeName(logInfo.advType),
+                      logInfo.connectable ? 1 : 0,
+                      static_cast<unsigned>(logInfo.appearance),
+                      logInfo.name.c_str(),
+                      bytesToHex(logInfo.manufacturerData).c_str());
+    }
 }
 
 void LearnController::onScanEnded() {
@@ -315,14 +372,30 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
     m_pClient->setClientCallbacks(m_pClientCb, true);
     m_pClient->setConnectTimeout(10000);  // 10000 ms
 
-    Serial.printf("[LEARN] Connecting to %s (%s)\n",
+    Serial.printf("[LEARN] Connecting to %s (%s, t=%u, adv=%s, conn=%d)\n",
                   m_profile.deviceName.c_str(),
-                  target.address.toString().c_str());
+                  target.address.toString().c_str(),
+                  static_cast<unsigned>(target.addrType),
+                  advTypeName(target.advType),
+                  target.connectable ? 1 : 0);
+
+    if (NimBLEDevice::isBonded(target.address)) {
+        Serial.printf("[LEARN] Clearing stale bond for %s\n", target.address.toString().c_str());
+        NimBLEDevice::deleteBond(target.address);
+    }
 
     if (!m_pClient->connect(target.address)) {
+        const int rc = m_pClient->getLastError();
+        Serial.printf("[LEARN] connect() failed: rc=%d\n", rc);
         m_errorTitle = "Connect Failed";
         m_errorLine1 = m_profile.deviceName;
-        m_errorLine2 = "rc=" + String(m_pClient->getLastError()) + " (put remote in pairing?)";
+        if (target.advType == BLE_HCI_ADV_RPT_EVTYPE_DIR_IND) {
+            m_errorLine2 = "Directed reconnect (not pairing)";
+        } else if (!target.connectable) {
+            m_errorLine2 = "Not connectable (not pairing)";
+        } else {
+            m_errorLine2 = "rc=" + String(rc) + " (put remote in pairing?)";
+        }
         disconnectClient();
         return false;
     }
@@ -335,17 +408,49 @@ bool LearnController::connectAndCapture(UiManager& ui, const ScannedDeviceInfo& 
                    "",
                    UiManager::kAccentTeal);
 
+    // Tier 1: LE Secure Connections Just Works (SC=true)
+    NimBLEDevice::setSecurityAuth(true, false, true);
     bool secured = m_pClient->secureConnection();
     if (!secured) {
-        const int err = m_pClient->getLastError();
-        Serial.printf("[LEARN] secureConnection() non-fatal miss (rc=%d); continuing unencrypted\n", err);
+        const int err1 = m_pClient->getLastError();
+        Serial.printf("[LEARN] Tier 1 (SC=1) failed (rc=%d, conn=%d); retrying Legacy pairing (SC=0)...\n",
+                      err1,
+                      m_pClient->isConnected() ? 1 : 0);
+        if (NimBLEDevice::isBonded(target.address)) {
+            NimBLEDevice::deleteBond(target.address);
+        }
+        if (!m_pClient->isConnected()) {
+            delay(150);
+            if (m_pClient->connect(target.address)) {
+                m_clientConnected = true;
+            }
+        }
+        if (m_pClient->isConnected()) {
+            ui.drawMessage("Pairing Remote...",
+                           m_profile.deviceName,
+                           "Trying legacy BLE pairing...",
+                           "Please wait...",
+                           "",
+                           UiManager::kAccentTeal);
+            // Tier 2: Legacy BLE 4.0/4.1 Just Works (SC=false)
+            NimBLEDevice::setSecurityAuth(true, false, false);
+            secured = m_pClient->secureConnection();
+            NimBLEDevice::setSecurityAuth(true, false, true);
+        }
+    }
+
+    if (!secured) {
+        const int err2 = m_pClient->getLastError();
+        Serial.printf("[LEARN] Tier 2 (SC=0) failed (rc=%d, conn=%d); continuing unencrypted\n",
+                      err2,
+                      m_pClient->isConnected() ? 1 : 0);
         if (!m_pClient->isConnected()) {
             Serial.println("[LEARN] Remote dropped after pairing rejection; reconnecting unencrypted...");
             delay(150);
             if (!m_pClient->connect(target.address)) {
-                m_errorTitle = "Reconnect Failed";
+                m_errorTitle = "Pairing Refused";
                 m_errorLine1 = m_profile.deviceName;
-                m_errorLine2 = "Remote refused connection";
+                m_errorLine2 = "Remote rejected pairing (not in pair mode?)";
                 disconnectClient();
                 return false;
             }
@@ -522,9 +627,11 @@ void LearnController::renderScanning(UiManager& ui) {
     for (const auto& d : snapshot) {
         ListItem item;
         const String baseName = d.name.isEmpty() ? String(d.address.toString().c_str()) : d.name;
+        const bool   nonConn  = (!d.connectable && d.advType != BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP);
         item.label            = d.hasHid ? ("[HID] " + baseName) : baseName;
         item.tag              = String(d.rssi) + "dBm";
-        item.labelColor       = d.hasHid ? UiManager::kTextGreen : UiManager::kTextWhite;
+        item.labelColor       = nonConn ? UiManager::kTextMuted
+                                        : (d.hasHid ? UiManager::kTextGreen : UiManager::kTextWhite);
         item.tagColor         = d.hasHid ? UiManager::kTextCyan : UiManager::kTextMuted;
         items.push_back(item);
     }

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/cover.png" alt="SYBR — Save Your Bluetooth Remotes" width="720" />
+
 # SYBR — Save Your Bluetooth Remotes
 
 **Standalone Bluetooth Remote Cloner & Emulator for M5Stack Cardputer-Adv**
@@ -23,13 +25,13 @@ Learn buttons directly from your real Bluetooth TV or streaming remotes (Android
 ## Key Features
 
 - **Mode 1 — Learn a Remote:**
-  - Scans nearby Bluetooth devices and puts Bluetooth remotes at the top of the list.
-  - Pairs automatically with remotes that require pairing, and works smoothly with remotes that don't.
+  - Scans nearby Bluetooth devices with instant discovery (no waiting for the full scan to finish) and puts Bluetooth remotes at the top of the list.
+  - Pairs automatically using LE Secure Connections with automatic fallback to Legacy BLE pairing for older remotes, works smoothly with unencrypted remotes, and shows clear feedback if a remote isn't in pairing mode.
   - Simple interactive capture: press a button on your real remote, give it a name, and pick the Cardputer-Adv key to trigger it.
   - **Add More Buttons Anytime:** Return later to learn extra buttons onto an existing saved remote — either from the Actions menu (**Learn More Buttons**) or by saving with the same name and choosing **Merge (Add Buttons)**.
 - **Mode 2 — Emulate a Remote:**
   - Presents a clean, standard Bluetooth remote profile to your TV or streaming stick so pairing works reliably.
-  - Includes a built-in **Standard HID Fallback** remote (ready-to-use generic keyboard & media controls) for quick pairing or Fire TV's *"Other Bluetooth Devices"* menu.
+  - Includes a built-in **Standard HID Fallback** remote with **37 unified Android TV & media buttons** (navigation, media, volume, channel +/-, guide, search, info, captions, color keys, and 0–9), plus editable advertised **BLE Name** (placed in primary advertising packets when ≤18 chars), **BLE Type** (`Keyboard` / `Remote` / `HID`), and **Save as Profile** (to give it its own independent Bluetooth address).
   - Works smoothly with Android TV, Google TV, Fire TV, PCs, phones, and tablets.
   - Two ways to press buttons (switch anytime with **`OPT`**):
     - **`[KEYS]` Mode:** Press the Cardputer-Adv keyboard shortcuts you assigned.
@@ -70,7 +72,7 @@ Choose whichever installation method is easiest for you:
 If you already run **bmorcelli's Launcher** on your Cardputer-Adv:
 1. Download **`SYBR-Cardputer-Adv-Launcher.bin`** from the [GitHub Releases](https://github.com/tmeng94/SYBR/releases) page.
 2. Copy the `.bin` file onto your microSD card (for example into `/apps/` or the root folder).
-3. Insert the microSD card into your Cardputer-Adv, open Launcher, select `SYBR-Cardputer-Adv-Launcher.bin`, and launch! You should see **SYBR v1.1.0** in the top bar.
+3. Insert the microSD card into your Cardputer-Adv, open Launcher, select `SYBR-Cardputer-Adv-Launcher.bin`, and launch! You should see **SYBR v1.2.0** in the top bar.
 
 ### Option 2: M5Burner, Browser Web Flasher, or `esptool` (Standalone Install)
 To flash SYBR directly over USB-C:
@@ -121,7 +123,7 @@ pio device monitor -b 115200
 3. On your TV / streaming stick / phone / PC, open Bluetooth settings -> **Add accessory / Pair new device** and select the remote name.
 4. Once status shows **`PAIRED`** (`Connected & Paired`), press bound keys in **`[KEYS]`** mode or press **`OPT`** to switch to **`[LIST]`** mode and send any button with **`Enter`**.
 
-> **Tip:** Press **`Tab`** on the Profile List screen to edit a saved profile offline (Remap keys, Rename buttons, Reorder buttons, Learn More Buttons, or Move between SD & Flash) before starting Bluetooth.
+> **Tip:** Press **`Tab`** on the Profile List screen to edit a saved profile **or Standard HID Fallback** offline (Edit BLE Name, BLE Type, Save as Profile, Remap keys, Rename/Reorder buttons, Learn More Buttons, or Move between SD & Flash) before starting Bluetooth.
 
 | Ready to Pair (`PAIRING`) | Connected & Sending Keys (`PAIRED`) |
 | :---: | :---: |
@@ -143,6 +145,9 @@ Forgot a button when first cloning your remote? You can add new buttons anytime 
   - **Remap Key:** Pick any learned button and press its new Cardputer-Adv key.
   - **Rename Button:** Edit the button label using Shift / CAPS Lock.
   - **Move Button Up / Down**, **Sort A–Z**, **Sort Last Added**.
+  - **Edit BLE Name:** Change the advertised Bluetooth name (available on both saved profiles and **Standard HID Fallback**; short names ≤18 chars fit directly in primary advertising packets).
+  - **BLE Type:** Switch advertised device type between **`Keyboard`**, **`Remote`**, and **`HID`**.
+  - **Save as Profile:** Save a customized **Standard HID Fallback** as a standalone `.json` profile with its own independent Bluetooth address.
   - **Learn More Buttons:** Connect to the physical remote again and append new buttons to this profile.
   - **Unpair This Profile** or **New MAC & Unpair** (generates a fresh Bluetooth address if a TV box caches old accessory info).
   - **Forget ALL Devices** (clears all saved SYBR pairings).
@@ -173,7 +178,7 @@ Forgot a button when first cloning your remote? You can add new buttons anytime 
 | **Learn Mode** | **`Fn + Esc`** | Exit Learn Mode cleanly |
 | **Profile List** | **`m`** | Move selected profile between microSD and Flash |
 | **Profile List** | **`S`** | Toggle sort order (`A–Z` / `Last Changed`) |
-| **Profile List** | **`Tab`** | Edit saved profile buttons offline |
+| **Profile List** | **`Tab`** | Edit saved profile or **Standard HID Fallback** offline |
 | **Emulate Mode** | **`OPT`** | Toggle between **`[KEYS]`** and **`[LIST]`** mode |
 | **Emulate Mode** | **`Tab`** or **`Fn + Tab`** | Open Actions Menu (Remap, Rename, Add Buttons, Move, Unpair, Help) |
 | **Emulate Mode** | Hold **`Fn + Bksp`** (3s) | Unpair current profile only & re-enter pairing mode |

@@ -32,12 +32,17 @@ class EmulateController {
         ACTION_MENU,
         REMAP_KEY,
         RENAME_BUTTON,
+        EDIT_BLE_NAME,
+        SAVE_FALLBACK_PROFILE,
         MOVE_BUTTON,
         HELP_SCREEN,
         NOTICE_SCREEN,
     };
 
-    String currentProfileKey() const;
+    String             currentProfileKey() const;
+    RemoteProfile      loadFallbackProfile(StorageManager& storage) const;
+    static const char* appearanceShortName(uint16_t appearance);
+    static uint16_t    nextAppearance(uint16_t appearance);
     void   refreshProfileList(StorageManager& storage);
     void   renderProfileList(UiManager& ui, StorageManager& storage);
     bool   startHidServer(UiManager& ui, StorageManager& storage);

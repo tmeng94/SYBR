@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="../assets/cover.png" alt="SYBR — Save Your Bluetooth Remotes" width="720" />
+
 # SYBR — Save Your Bluetooth Remotes
 
 **M5Stack Cardputer-Adv 向けスタンドアロン Bluetooth リモコンクローン＆エミュレーター**
@@ -23,13 +25,13 @@
 ## 主な機能
 
 - **モード 1 — リモコン学習：**
-  - 周囲の Bluetooth デバイスをスキャンし、リモコン機器を一覧の上位にわかりやすく表示。
-  - ペアリングが必要なリモコンとは自動ペアリングし、ペアリング不要のリモコンともそのままシームレスに接続して学習できます。
+  - 周囲の Bluetooth デバイスをスキャン中にリアルタイム表示し（スキャン完了待ちなし）、リモコン機器を一覧の上位にわかりやすく表示。
+  - ペアリングが必要なリモコンとは自動ペアリング（古いリモコン向けの Legacy BLE フォールバック対応）し、ペアリング不要のリモコンともそのまま学習可能。ペアリング待機中でない場合も分かりやすい診断を表示します。
   - かんたん対話式学習：実機リモコンのボタンを押す → 名前を入力 → 割り当てる Cardputer-Adv のキーを押すだけで完了。
   - **あとからボタンを追加学習：** すでに作成したプロファイルにも、アクションメニューの **Learn More Buttons** から追加したり、同じ名前で保存して **Merge (Add Buttons)** を選ぶことで、既存ボタンを消さずに新しいボタンを追加できます。
 - **モード 2 — リモコンエミュレート：**
   - 標準的な Bluetooth リモコンとして動作し、テレビ側でペアリングに失敗しやすい不要な独自サービスを省いた構成になっています。
-  - Fire TV の「その他の Bluetooth デバイス」メニューなどでも汎用的に使える **Standard HID Fallback**（すぐ使える標準キーボード＋メディア操作プロファイル）を内蔵。
+  - **37 個の標準 Android TV / メディアボタン**（十字キー、再生/音量、チャンネル +/-、番組表、検索、情報、字幕、4色ボタン、数字 0–9）を備えた **Standard HID Fallback** を内蔵。さらに **Edit BLE Name**（18 文字以下はプライマリ ADV パケットに直接掲載）、**BLE Type**（`Keyboard` / `Remote` / `HID`）、**Save as Profile**（独立アドレス付きの `.json` として保存）に対応しています。
   - Android TV / Google TV / Fire TV / PC / スマホ等との安定したペアリングとスムーズな再接続に対応。
   - **`OPT`** キーで 2 つの操作スタイルを切り替え可能：
     - **`[KEYS]` モード：** 割り当てた Cardputer-Adv キーを押すと対応ボタンの押下を送信し、離すと自動でリリースを送信。
@@ -68,7 +70,7 @@
 すでに **bmorcelli 氏の Launcher** を導入済みの場合：
 1. [GitHub Releases](https://github.com/tmeng94/SYBR/releases) から **`SYBR-Cardputer-Adv-Launcher.bin`** をダウンロードします。
 2. microSD カード（`/apps/` フォルダやルート直下）にコピーします。
-3. Launcher を起動して `SYBR-Cardputer-Adv-Launcher.bin` を選択すればすぐに使えます。ホーム画面上部に **SYBR v1.1.0** と表示されます。
+3. Launcher を起動して `SYBR-Cardputer-Adv-Launcher.bin` を選択すればすぐに使えます。ホーム画面上部に **SYBR v1.2.0** と表示されます。
 
 ### 方法 2：M5Burner、Web Flasher、または `esptool` で単体書き込み
 USB-C 経由で Cardputer-Adv 本体に直接書き込む場合：
@@ -119,7 +121,7 @@ pio device monitor -b 115200
 3. テレビ／ストリーミング端末／PC の Bluetooth 設定から新しいアクセサリとしてペアリングします。
 4. 画面に **`PAIRED`**（`Connected & Paired`）と表示されたら、**`[KEYS]`** モードで割り当てキーを押すか、**`OPT`** で **`[LIST]`** モードに切り替えて一覧から **`Enter`** で操作できます。
 
-> **ヒント：** プロファイル一覧画面で **`Tab`** を押すと、Bluetooth を開始せずにオフラインでキー割り当て、名前変更、並び替え、ボタン追加学習、SD/Flash 移動が行えます。
+> **ヒント：** プロファイル一覧画面で **`Tab`** を押すと、Bluetooth を開始せずに保存済みプロファイルや **Standard HID Fallback** をオフライン編集（BLE 名・種別変更、プロファイルとして保存、キー割り当て、名前変更、並び替え、ボタン追加学習、SD/Flash 移動）できます。
 
 | ペアリング待機中（`PAIRING`） | 接続・ペアリング済み（`PAIRED`） |
 | :---: | :---: |
@@ -139,6 +141,9 @@ pio device monitor -b 115200
   - **Remap Key：** 選択中のボタンに対応する Cardputer-Adv キーを変更。
   - **Rename Button：** ボタン表示名を変更（Shift / CAPS ロック対応）。
   - **Move Button Up / Down / Sort A–Z / Sort Last Added：** ボタンの表示順を変更。
+  - **Edit BLE Name：** 広告する Bluetooth 名を変更（保存済みプロファイル・**Standard HID Fallback** 両対応。18 文字以下はプライマリ ADV パケットに直接格納）。
+  - **BLE Type：** 広告するデバイス種別を **`Keyboard`** / **`Remote`** / **`HID`** で切り替え。
+  - **Save as Profile：** カスタマイズした **Standard HID Fallback** を独立した Bluetooth アドレス付きの `.json` プロファイルとして保存。
   - **Learn More Buttons：** 実機リモコンに再接続してこのプロファイルにボタンを追加。
   - **Unpair This Profile / New MAC & Unpair：** 現在のプロファイルのみペアリング解除またはアドレス再発行。
   - **Forget ALL Devices：** SYBR に保存された全デバイスのペアリング情報を消去。
@@ -169,7 +174,7 @@ pio device monitor -b 115200
 | **学習モード** | **`Fn + Esc`** | 学習モードを終了 |
 | **プロファイル一覧** | **`m`** | 選択中のプロファイルを microSD ⇔ 内蔵 Flash 間で移動 |
 | **プロファイル一覧** | **`S`** | 並び順切り替え（`A–Z` / `Last Changed`） |
-| **プロファイル一覧** | **`Tab`** | 選択中のプロファイルのボタンをオフライン編集 |
+| **プロファイル一覧** | **`Tab`** | 保存済みプロファイルまたは **Standard HID Fallback** をオフライン編集 |
 | **エミュレート中** | **`OPT`** | **`[KEYS]`** モードと **`[LIST]`** モードを切り替え |
 | **エミュレート中** | **`Tab`** または **`Fn + Tab`** | アクションメニュー（再割り当て、名前変更、ボタン追加、移動、解除、ヘルプ） |
 | **エミュレート中** | **`Fn + Bksp`**（3 秒長押し） | 現在のプロファイルのみペアリング解除して再ペアリング待機 |
