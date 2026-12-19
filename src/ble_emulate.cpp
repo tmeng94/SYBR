@@ -888,7 +888,8 @@ void EmulateController::renderActionMenu(UiManager& ui, StorageManager& storage)
     }
     if (isSaved) {
         if (m_loadedLocation == StorageLocation::SD) {
-            items.push_back({"Move to Flash", String(storage.flashFreeBytes() / 1024) + "KB", UiManager::kTextGreen, UiManager::kTextCyan});
+            const String flashTag = storage.hasFlash() ? (String(storage.flashFreeBytes() / 1024) + "KB") : String("NoFS");
+            items.push_back({"Move to Flash", flashTag, UiManager::kTextGreen, storage.hasFlash() ? UiManager::kTextCyan : UiManager::kTextOrange});
         } else {
             items.push_back({"Move to microSD", storage.hasSd() ? "SD" : "No SD", UiManager::kTextGreen, UiManager::kTextCyan});
         }

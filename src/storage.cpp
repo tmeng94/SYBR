@@ -1,12 +1,15 @@
 #include "storage.h"
 
 #include <ArduinoJson.h>
+#include <FFat.h>
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
+#include <SPIFFS.h>
 #include <algorithm>
 #include <cstring>
+#include <esp_partition.h>
 #include <esp_random.h>
 
 namespace {
@@ -29,6 +32,7 @@ constexpr const char* kPeersNs          = "sybr_peers";
 constexpr const char* kLegacyPeersNs    = "rb_peers";
 constexpr const char* kKeySortMode      = "remote_sort";
 constexpr const char* kKeySaveSeq       = "save_seq";
+constexpr size_t      kSpiffsMaxPathLen = 30;
 
 std::array<uint8_t, 6> generateStaticRandomMac() {
     std::array<uint8_t, 6> mac{};
@@ -52,16 +56,172 @@ size_t aligned4k(size_t bytes) {
 }
 }  // namespace
 
-bool StorageManager::begin() {
-    m_littleFsOk = LittleFS.begin(true);
-    if (!m_littleFsOk) {
-        Serial.println("[STORAGE] ERROR: LittleFS.begin(true) failed");
-    } else {
-        Serial.printf("[STORAGE] Flash (LittleFS) ready: total=%u, used=%u, free=%u\n",
-                      static_cast<unsigned>(flashTotalBytes()),
-                      static_cast<unsigned>(flashUsedBytes()),
-                      static_cast<unsigned>(flashFreeBytes()));
+bool StorageManager::isPartitionBlank(const esp_partition_t* part) {
+    if (!part || part->size == 0) {
+        return false;
     }
+    const size_t total = std::min<size_t>(4096, part->size);
+    uint8_t      buf[512];
+    bool         allFF  = true;
+    bool         all00  = true;
+    size_t       offset = 0;
+    while (offset < total) {
+        const size_t chunk = std::min<size_t>(sizeof(buf), total - offset);
+        if (esp_partition_read(part, offset, buf, chunk) != ESP_OK) {
+            return false;
+        }
+        for (size_t i = 0; i < chunk; ++i) {
+            if (buf[i] != 0xFF) allFF = false;
+            if (buf[i] != 0x00) all00 = false;
+        }
+        if (!allFF && !all00) {
+            return false;
+        }
+        offset += chunk;
+    }
+    return allFF || all00;
+}
+
+bool StorageManager::initFlashStorage() {
+    m_flashKind      = FlashFsKind::NONE;
+    m_flashPartLabel = "";
+    m_flashReason    = "";
+
+    std::vector<const esp_partition_t*> spiffsOrLfsParts;
+    std::vector<const esp_partition_t*> fatParts;
+
+    Serial.println("[STORAGE] Live partition table:");
+    esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+    while (it != nullptr) {
+        const esp_partition_t* p = esp_partition_get(it);
+        if (p) {
+            Serial.printf("[STORAGE]   Part %-16s type=0x%02X sub=0x%02X off=0x%06lX size=%luKB\n",
+                          p->label,
+                          static_cast<unsigned>(p->type),
+                          static_cast<unsigned>(p->subtype),
+                          static_cast<unsigned long>(p->address),
+                          static_cast<unsigned long>(p->size / 1024));
+            if (p->type == ESP_PARTITION_TYPE_DATA) {
+                if (p->subtype == ESP_PARTITION_SUBTYPE_DATA_LITTLEFS ||
+                    p->subtype == ESP_PARTITION_SUBTYPE_DATA_SPIFFS) {
+                    spiffsOrLfsParts.push_back(p);
+                } else if (p->subtype == ESP_PARTITION_SUBTYPE_DATA_FAT) {
+                    String lbl = p->label;
+                    lbl.toLowerCase();
+                    if (lbl != "sys" && lbl != "system") {
+                        fatParts.push_back(p);
+                    }
+                }
+            }
+        }
+        it = esp_partition_next(it);
+    }
+    esp_partition_iterator_release(it);
+
+    if (spiffsOrLfsParts.empty() && fatParts.empty()) {
+        m_flashReason = "No flash partition (add in PMan)";
+        Serial.println("[STORAGE] No writable data partition found in partition table (add one in Launcher PMan)");
+        return false;
+    }
+
+    auto lfsPriority = [](const esp_partition_t* p) -> int {
+        String lbl = p->label;
+        lbl.toLowerCase();
+        if (lbl == "littlefs") return 0;
+        if (lbl == "spiffs") return 1;
+        if (p->subtype == ESP_PARTITION_SUBTYPE_DATA_LITTLEFS) return 2;
+        return 3;
+    };
+    std::stable_sort(spiffsOrLfsParts.begin(),
+                     spiffsOrLfsParts.end(),
+                     [&](const esp_partition_t* a, const esp_partition_t* b) {
+                         return lfsPriority(a) < lfsPriority(b);
+                     });
+
+    // Pass 1: Non-destructive mount on LittleFS / SPIFFS partitions
+    for (const esp_partition_t* p : spiffsOrLfsParts) {
+        if (LittleFS.begin(false, "/littlefs", 10, p->label)) {
+            m_flashKind      = FlashFsKind::LITTLEFS;
+            m_flashPartLabel = p->label;
+            Serial.printf("[STORAGE] Flash (LittleFS) mounted partition '%s': total=%u, used=%u, free=%u\n",
+                          p->label,
+                          static_cast<unsigned>(flashTotalBytes()),
+                          static_cast<unsigned>(flashUsedBytes()),
+                          static_cast<unsigned>(flashFreeBytes()));
+            return true;
+        }
+        if (p->subtype == ESP_PARTITION_SUBTYPE_DATA_SPIFFS) {
+            if (SPIFFS.begin(false, "/spiffs", 10, p->label)) {
+                m_flashKind      = FlashFsKind::SPIFFS;
+                m_flashPartLabel = p->label;
+                Serial.printf("[STORAGE] Flash (SPIFFS) mounted partition '%s': total=%u, used=%u, free=%u\n",
+                              p->label,
+                              static_cast<unsigned>(flashTotalBytes()),
+                              static_cast<unsigned>(flashUsedBytes()),
+                              static_cast<unsigned>(flashFreeBytes()));
+                return true;
+            }
+        }
+    }
+
+    // Pass 2: Non-destructive mount on non-system FAT partitions
+    for (const esp_partition_t* p : fatParts) {
+        if (FFat.begin(false, "/ffat", 10, p->label)) {
+            m_flashKind      = FlashFsKind::FFAT;
+            m_flashPartLabel = p->label;
+            Serial.printf("[STORAGE] Flash (FAT) mounted partition '%s': total=%u, used=%u, free=%u\n",
+                          p->label,
+                          static_cast<unsigned>(flashTotalBytes()),
+                          static_cast<unsigned>(flashUsedBytes()),
+                          static_cast<unsigned>(flashFreeBytes()));
+            return true;
+        }
+    }
+
+    // Pass 3: Format ONLY genuinely blank/erased partitions
+    for (const esp_partition_t* p : spiffsOrLfsParts) {
+        if (isPartitionBlank(p)) {
+            Serial.printf("[STORAGE] Formatting blank partition '%s' as LittleFS\n", p->label);
+            if (LittleFS.begin(true, "/littlefs", 10, p->label)) {
+                m_flashKind      = FlashFsKind::LITTLEFS;
+                m_flashPartLabel = p->label;
+                Serial.printf("[STORAGE] Flash (LittleFS) ready on '%s': total=%u, used=%u, free=%u\n",
+                              p->label,
+                              static_cast<unsigned>(flashTotalBytes()),
+                              static_cast<unsigned>(flashUsedBytes()),
+                              static_cast<unsigned>(flashFreeBytes()));
+                return true;
+            }
+        } else {
+            Serial.printf("[STORAGE] Keeping non-empty unmounted partition '%s' untouched\n", p->label);
+        }
+    }
+
+    for (const esp_partition_t* p : fatParts) {
+        if (isPartitionBlank(p)) {
+            Serial.printf("[STORAGE] Formatting blank FAT partition '%s'\n", p->label);
+            if (FFat.begin(true, "/ffat", 10, p->label)) {
+                m_flashKind      = FlashFsKind::FFAT;
+                m_flashPartLabel = p->label;
+                Serial.printf("[STORAGE] Flash (FAT) ready on '%s': total=%u, used=%u, free=%u\n",
+                              p->label,
+                              static_cast<unsigned>(flashTotalBytes()),
+                              static_cast<unsigned>(flashUsedBytes()),
+                              static_cast<unsigned>(flashFreeBytes()));
+                return true;
+            }
+        } else {
+            Serial.printf("[STORAGE] Keeping non-empty unmounted FAT partition '%s' untouched\n", p->label);
+        }
+    }
+
+    m_flashReason = "Flash FS unsupported (kept safe)";
+    Serial.println("[STORAGE] WARNING: Data partition(s) found but none could be safely mounted");
+    return false;
+}
+
+bool StorageManager::begin() {
+    initFlashStorage();
 
     SPI.begin(kSdSckPin, kSdMisoPin, kSdMosiPin, kSdCsPin);
     if (SD.begin(kSdCsPin, SPI, 20000000) && SD.cardType() != CARD_NONE) {
@@ -80,39 +240,83 @@ bool StorageManager::begin() {
         m_useSd = false;
     }
 
-    if (m_littleFsOk) {
-        if (LittleFS.exists(kRemotesDir) || flashFreeBytes() >= kFlashSafetyReserveBytes) {
+    if (hasFlash()) {
+        if (m_flashKind == FlashFsKind::SPIFFS) {
             ensureDirsOn(StorageLocation::FLASH);
         } else {
-            Serial.printf("[STORAGE] Skipping Flash mkdir (low free space: %u B)\n",
-                          static_cast<unsigned>(flashFreeBytes()));
+            fs::FS*      flashFs  = fsFor(StorageLocation::FLASH);
+            const size_t totalB   = flashTotalBytes();
+            const size_t reserveB = std::max<size_t>(8192, std::min<size_t>(kFlashSafetyReserveBytes, totalB / 4));
+            if ((flashFs && flashFs->exists(kRemotesDir)) || flashFreeBytes() >= reserveB) {
+                ensureDirsOn(StorageLocation::FLASH);
+            } else {
+                Serial.printf("[STORAGE] Skipping Flash mkdir (low free space: %u B)\n",
+                              static_cast<unsigned>(flashFreeBytes()));
+            }
         }
     }
 
     if (m_useSd) {
         migrateLegacyRemotesOn(StorageLocation::SD);
     }
-    if (m_littleFsOk) {
+    if (hasFlash()) {
         migrateLegacyRemotesOn(StorageLocation::FLASH);
     }
 
-    return m_useSd || m_littleFsOk;
+    return m_useSd || hasFlash();
+}
+
+const char* StorageManager::flashFsName() const {
+    switch (m_flashKind) {
+        case FlashFsKind::LITTLEFS:
+            return "LittleFS";
+        case FlashFsKind::SPIFFS:
+            return "SPIFFS";
+        case FlashFsKind::FFAT:
+            return "FAT";
+        case FlashFsKind::NONE:
+        default:
+            return "None";
+    }
 }
 
 size_t StorageManager::flashTotalBytes() const {
-    return m_littleFsOk ? LittleFS.totalBytes() : 0;
+    switch (m_flashKind) {
+        case FlashFsKind::LITTLEFS:
+            return LittleFS.totalBytes();
+        case FlashFsKind::SPIFFS:
+            return SPIFFS.totalBytes();
+        case FlashFsKind::FFAT:
+            return FFat.totalBytes();
+        case FlashFsKind::NONE:
+        default:
+            return 0;
+    }
 }
 
 size_t StorageManager::flashUsedBytes() const {
-    return m_littleFsOk ? LittleFS.usedBytes() : 0;
+    switch (m_flashKind) {
+        case FlashFsKind::LITTLEFS:
+            return LittleFS.usedBytes();
+        case FlashFsKind::SPIFFS:
+            return SPIFFS.usedBytes();
+        case FlashFsKind::FFAT:
+            return FFat.usedBytes();
+        case FlashFsKind::NONE:
+        default:
+            return 0;
+    }
 }
 
 size_t StorageManager::flashFreeBytes() const {
-    if (!m_littleFsOk) {
+    if (m_flashKind == FlashFsKind::FFAT) {
+        return FFat.freeBytes();
+    }
+    if (!hasFlash()) {
         return 0;
     }
-    const size_t total = LittleFS.totalBytes();
-    const size_t used  = LittleFS.usedBytes();
+    const size_t total = flashTotalBytes();
+    const size_t used  = flashUsedBytes();
     return (total > used) ? (total - used) : 0;
 }
 
@@ -125,7 +329,7 @@ const char* StorageManager::locationName(StorageLocation loc) {
 }
 
 fs::FS* StorageManager::activeFsPtr() {
-    if (!m_useSd && !m_littleFsOk) {
+    if (!m_useSd && !hasFlash()) {
         return nullptr;
     }
     return &activeFs();
@@ -135,19 +339,34 @@ fs::FS* StorageManager::fsFor(StorageLocation loc) {
     if (loc == StorageLocation::SD) {
         return m_useSd ? static_cast<fs::FS*>(&SD) : nullptr;
     }
-    return m_littleFsOk ? static_cast<fs::FS*>(&LittleFS) : nullptr;
+    switch (m_flashKind) {
+        case FlashFsKind::LITTLEFS:
+            return static_cast<fs::FS*>(&LittleFS);
+        case FlashFsKind::SPIFFS:
+            return static_cast<fs::FS*>(&SPIFFS);
+        case FlashFsKind::FFAT:
+            return static_cast<fs::FS*>(&FFat);
+        case FlashFsKind::NONE:
+        default:
+            return nullptr;
+    }
 }
 
 fs::FS& StorageManager::activeFs() {
     if (m_useSd) {
         return SD;
     }
+    fs::FS* flashFs = fsFor(StorageLocation::FLASH);
+    if (flashFs) {
+        return *flashFs;
+    }
     return LittleFS;
 }
 
 bool StorageManager::checkFlashSpace(size_t payloadBytes, String& outErr) const {
-    if (!m_littleFsOk || flashTotalBytes() == 0) {
-        outErr = "Flash storage unavailable";
+    const size_t totalB = flashTotalBytes();
+    if (!hasFlash() || totalB == 0) {
+        outErr = m_flashReason.isEmpty() ? String("Flash storage unavailable") : m_flashReason;
         return false;
     }
     if (payloadBytes > kMaxFlashProfileBytes) {
@@ -155,7 +374,8 @@ bool StorageManager::checkFlashSpace(size_t payloadBytes, String& outErr) const 
         return false;
     }
     const size_t freeB     = flashFreeBytes();
-    const size_t minNeeded = aligned4k(payloadBytes) + kFlashBlockOverheadBytes + kFlashSafetyReserveBytes;
+    const size_t reserveB  = std::max<size_t>(8192, std::min<size_t>(kFlashSafetyReserveBytes, totalB / 4));
+    const size_t minNeeded = aligned4k(payloadBytes) + kFlashBlockOverheadBytes + reserveB;
     if (freeB < minNeeded) {
         outErr = "Flash low: " + String(freeB / 1024) + "KB free (need " + String((minNeeded + 1023) / 1024) + "KB)";
         return false;
@@ -164,6 +384,9 @@ bool StorageManager::checkFlashSpace(size_t payloadBytes, String& outErr) const 
 }
 
 bool StorageManager::ensureDirsOn(StorageLocation loc) {
+    if (loc == StorageLocation::FLASH && m_flashKind == FlashFsKind::SPIFFS) {
+        return true;
+    }
     fs::FS* fs = fsFor(loc);
     if (!fs) {
         return false;
@@ -186,25 +409,47 @@ bool StorageManager::ensureDirsOn(StorageLocation loc) {
 
 void StorageManager::migrateLegacyRemotesOn(StorageLocation loc) {
     fs::FS* fs = fsFor(loc);
-    if (!fs || !fs->exists(kLegacyRemotesDir)) {
+    if (!fs) {
         return;
     }
-    File dir = fs->open(kLegacyRemotesDir);
-    if (!dir || !dir.isDirectory()) {
+    const bool isSpiffs = (loc == StorageLocation::FLASH && m_flashKind == FlashFsKind::SPIFFS);
+    if (!isSpiffs && !fs->exists(kLegacyRemotesDir)) {
+        return;
+    }
+    File dir = fs->open(isSpiffs ? "/" : kLegacyRemotesDir);
+    if (!dir || (!isSpiffs && !dir.isDirectory())) {
         return;
     }
 
-    File entry = dir.openNextFile();
+    const String legacyPrefix = String(kLegacyRemotesDir) + "/";
+    File         entry        = dir.openNextFile();
     while (entry) {
         if (!entry.isDirectory()) {
-            String fname    = entry.name();
-            const int slash = fname.lastIndexOf('/');
-            if (slash >= 0) {
-                fname = fname.substring(slash + 1);
+            String fname;
+            if (isSpiffs) {
+                String fullPath = entry.name();
+                if (!fullPath.startsWith("/")) {
+                    fullPath = "/" + fullPath;
+                }
+                if (!fullPath.startsWith(legacyPrefix)) {
+                    entry.close();
+                    entry = dir.openNextFile();
+                    continue;
+                }
+                fname = fullPath.substring(legacyPrefix.length());
+            } else {
+                fname           = entry.name();
+                const int slash = fname.lastIndexOf('/');
+                if (slash >= 0) {
+                    fname = fname.substring(slash + 1);
+                }
             }
-            if ((fname.endsWith(".json") || fname.endsWith(".JSON")) && !fname.startsWith(".")) {
+            if ((fname.endsWith(".json") || fname.endsWith(".JSON")) && !fname.startsWith(".") &&
+                fname.indexOf('/') < 0) {
                 const String dstPath = String(kRemotesDir) + "/" + fname;
-                if (!fs->exists(dstPath)) {
+                if (isSpiffs && dstPath.length() > kSpiffsMaxPathLen) {
+                    Serial.printf("[STORAGE] Skip SPIFFS migrate (path too long): %s\n", dstPath.c_str());
+                } else if (!fs->exists(dstPath)) {
                     bool okToCopy = true;
                     if (loc == StorageLocation::FLASH) {
                         String spaceErr;
@@ -489,7 +734,8 @@ bool StorageManager::findProfileLocation(const String& fileStem, StorageLocation
         outLoc = StorageLocation::SD;
         return true;
     }
-    if (m_littleFsOk && LittleFS.exists(path)) {
+    fs::FS* flashFs = fsFor(StorageLocation::FLASH);
+    if (flashFs && flashFs->exists(path)) {
         outLoc = StorageLocation::FLASH;
         return true;
     }
@@ -498,23 +744,43 @@ bool StorageManager::findProfileLocation(const String& fileStem, StorageLocation
 
 void StorageManager::collectRemotesFrom(StorageLocation loc, std::vector<RemoteSummary>& out) {
     fs::FS* fs = fsFor(loc);
-    if (!fs || !fs->exists(kRemotesDir)) {
+    if (!fs) {
         return;
     }
-    File dir = fs->open(kRemotesDir);
-    if (!dir || !dir.isDirectory()) {
+    const bool isSpiffs = (loc == StorageLocation::FLASH && m_flashKind == FlashFsKind::SPIFFS);
+    if (!isSpiffs && !fs->exists(kRemotesDir)) {
+        return;
+    }
+    File dir = fs->open(isSpiffs ? "/" : kRemotesDir);
+    if (!dir || (!isSpiffs && !dir.isDirectory())) {
         return;
     }
 
-    File entry = dir.openNextFile();
+    const String remotesPrefix = String(kRemotesDir) + "/";
+    File         entry         = dir.openNextFile();
     while (entry) {
         if (!entry.isDirectory()) {
-            String fname    = entry.name();
-            const int slash = fname.lastIndexOf('/');
-            if (slash >= 0) {
-                fname = fname.substring(slash + 1);
+            String fname;
+            if (isSpiffs) {
+                String fullPath = entry.name();
+                if (!fullPath.startsWith("/")) {
+                    fullPath = "/" + fullPath;
+                }
+                if (!fullPath.startsWith(remotesPrefix)) {
+                    entry.close();
+                    entry = dir.openNextFile();
+                    continue;
+                }
+                fname = fullPath.substring(remotesPrefix.length());
+            } else {
+                fname           = entry.name();
+                const int slash = fname.lastIndexOf('/');
+                if (slash >= 0) {
+                    fname = fname.substring(slash + 1);
+                }
             }
-            if (!fname.startsWith(".") && (fname.endsWith(".json") || fname.endsWith(".JSON"))) {
+            if (!fname.startsWith(".") && fname.indexOf('/') < 0 &&
+                (fname.endsWith(".json") || fname.endsWith(".JSON"))) {
                 RemoteSummary sum;
                 sum.fileStem = fname.substring(0, fname.length() - 5);
                 sum.mtime    = entry.getLastWrite();
@@ -545,7 +811,7 @@ std::vector<RemoteSummary> StorageManager::listRemoteSummaries(RemoteSortMode so
         ensureDirsOn(StorageLocation::SD);
         collectRemotesFrom(StorageLocation::SD, list);
     }
-    if (m_littleFsOk) {
+    if (hasFlash()) {
         collectRemotesFrom(StorageLocation::FLASH, list);
     }
 
@@ -582,7 +848,7 @@ bool StorageManager::loadProfile(const String& fileStem, RemoteProfile& out) {
     if (m_useSd && loadProfile(fileStem, StorageLocation::SD, out)) {
         return true;
     }
-    if (m_littleFsOk && loadProfile(fileStem, StorageLocation::FLASH, out)) {
+    if (hasFlash() && loadProfile(fileStem, StorageLocation::FLASH, out)) {
         return true;
     }
     return false;
@@ -678,7 +944,14 @@ bool StorageManager::saveProfileToStem(const String&   fileStem,
 
     const String safeStem = sanitizeFilename(fileStem);
     outPath               = String(kRemotesDir) + "/" + safeStem + ".json";
-    profile.modifiedSeq   = nextSaveSeq();
+    if (loc == StorageLocation::FLASH && m_flashKind == FlashFsKind::SPIFFS && outPath.length() > kSpiffsMaxPathLen) {
+        Serial.printf("[STORAGE] Path too long for SPIFFS (%u > %u): %s\n",
+                      static_cast<unsigned>(outPath.length()),
+                      static_cast<unsigned>(kSpiffsMaxPathLen),
+                      outPath.c_str());
+        return false;
+    }
+    profile.modifiedSeq = nextSaveSeq();
 
     JsonDocument doc;
     doc["version"]          = 2;
@@ -804,6 +1077,11 @@ bool StorageManager::moveProfile(const String&   fileStem,
     }
 
     if (toLoc == StorageLocation::FLASH) {
+        if (m_flashKind == FlashFsKind::SPIFFS && dstPath.length() > kSpiffsMaxPathLen) {
+            srcFile.close();
+            outMsg = "Name too long for SPIFFS";
+            return false;
+        }
         if (!checkFlashSpace(srcSize, outMsg)) {
             srcFile.close();
             return false;

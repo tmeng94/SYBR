@@ -44,7 +44,7 @@ Learn buttons directly from your real Bluetooth TV or streaming remotes (Android
 - **Move Profiles Between microSD & Built-in Flash:**
   - View profiles saved on **both microSD (`[SD]`) and built-in Flash (`[FL]`)** in one unified list.
   - Press **`m`** on the Profile List (or use **Move to Flash / Move to microSD** inside the **`Tab`** Actions menu) to move any profile between SD card and built-in Flash while keeping its pairing intact.
-  - Built-in free-space check prevents moves from overfilling internal storage (especially helpful when launching SYBR from **Cardputer-Adv Launcher**).
+  - Automatically discovers and safely mounts existing **LittleFS**, **SPIFFS**, or **FAT** flash data partitions regardless of label (without wiping other Launcher apps' files), and checks free space before moving.
 - **On-Device Editing & Wrap-Around Menus:**
   - **Remap** any button to another Cardputer-Adv key (while emulating or offline from the Profile List).
   - **Rename** buttons anytime with full uppercase support (**`Aa`** for Shift, **`Tab`** or **`Fn + Aa`** for **CAPS Lock**).
@@ -185,8 +185,8 @@ Forgot a button when first cloning your remote? You can add new buttons anytime 
 
 - **TV Stick stalls during first pairing (e.g., Android TV / Fire TV):**
   If a TV box pauses on the first pairing attempt, press **`Fn + Esc`** once and re-enter the profile, or open **Actions -> New MAC & Unpair** to give the TV box a fresh address (and remove any old entry from the TV's Bluetooth menu first).
-- **Cannot move a profile to built-in Flash:**
-  SYBR keeps a safe free-space margin on internal Flash (especially when launched via Cardputer-Adv Launcher). If built-in Flash doesn't have enough room, keep extra profiles on your microSD card.
+- **Cannot move a profile to built-in Flash (`NoFS` / `0KB` / `Flash FS unsupported`):**
+  SYBR automatically mounts any writable **LittleFS**, **SPIFFS**, or **FAT** data partition (and keeps a safe free-space margin). Under **bmorcelli's Launcher**, if no data partition exists—or if it contains leftover unformatted data—SYBR shows `NoFS` / `Flash: None` or `Flash FS unsupported (kept safe)` instead of wiping other apps' files. Create and format a small `SPIFFS`/`LittleFS`/`FAT` partition (e.g., 256 KB–1 MB) once in Launcher's **PMan** (Partition Manager) to enable built-in Flash storage.
 - **Upload fails over USB-C:**
   Enter **Download Mode**: Power **OFF** -> Hold **`G0`** -> Power **ON** -> Release **`G0`**, then flash again.
 - **Need diagnostic logs:**

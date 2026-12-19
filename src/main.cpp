@@ -44,9 +44,17 @@ void printStartupDiagnostics() {
                   static_cast<int>(M5Cardputer.Display.width()),
                   static_cast<int>(M5Cardputer.Display.height()),
                   static_cast<int>(M5Cardputer.Display.getRotation()));
-    Serial.printf("[STORAGE] Default save target: %s | Flash free=%u KB\n",
-                  g_storage.backendName(),
-                  static_cast<unsigned>(g_storage.flashFreeBytes() / 1024));
+    if (g_storage.hasFlash()) {
+        Serial.printf("[STORAGE] Default save target: %s | Flash: %s('%s') free=%u KB\n",
+                      g_storage.backendName(),
+                      g_storage.flashFsName(),
+                      g_storage.flashPartitionLabel().c_str(),
+                      static_cast<unsigned>(g_storage.flashFreeBytes() / 1024));
+    } else {
+        Serial.printf("[STORAGE] Default save target: %s | Flash: unavailable (%s)\n",
+                      g_storage.backendName(),
+                      g_storage.flashUnavailableReason().c_str());
+    }
     Serial.printf("[MAIN] BT MAC=%s | Saved profiles=%u (SD=%u, Flash=%u)\n",
                   g_btMacStr.c_str(),
                   static_cast<unsigned>(g_savedCount),
@@ -81,15 +89,23 @@ void renderMainMenu() {
     c.setTextColor(UiManager::kTextCyan, UiManager::kBg);
     c.drawString("MAC: " + g_btMacStr, 6, 23);
 
-    c.setTextColor(UiManager::kTextMuted, UiManager::kBg);
     String storageLine;
+    uint16_t storageColor = UiManager::kTextMuted;
     if (g_storage.hasSd()) {
-        storageLine = "Saved: " + String(g_savedCount) + " (SD:" + String(g_sdCount) +
-                      " Flash:" + String(g_flashCount) + ")";
-    } else {
+        if (g_storage.hasFlash()) {
+            storageLine = "Saved: " + String(g_savedCount) + " (SD:" + String(g_sdCount) +
+                          " Flash:" + String(g_flashCount) + ")";
+        } else {
+            storageLine = "Saved: " + String(g_savedCount) + " (SD:" + String(g_sdCount) + " Flash:NoFS)";
+        }
+    } else if (g_storage.hasFlash()) {
         storageLine = "Flash: " + String(g_flashCount) + " saved (" +
                       String(g_storage.flashFreeBytes() / 1024) + "KB free)";
+    } else {
+        storageLine  = "Flash: None (add in Launcher PMan)";
+        storageColor = UiManager::kTextOrange;
     }
+    c.setTextColor(storageColor, UiManager::kBg);
     c.drawString(UiManager::truncateText(storageLine, 38), 6, 35);
 
     c.drawFastHLine(0, 47, UiManager::kWidth, 0x39E7);

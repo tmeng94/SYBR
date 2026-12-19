@@ -4,6 +4,7 @@
 #include <FS.h>
 #include <array>
 #include <ctime>
+#include <esp_partition.h>
 #include <vector>
 
 enum class RemoteSortMode : uint8_t {
@@ -14,6 +15,13 @@ enum class RemoteSortMode : uint8_t {
 enum class StorageLocation : uint8_t {
     FLASH = 0,
     SD    = 1,
+};
+
+enum class FlashFsKind : uint8_t {
+    NONE     = 0,
+    LITTLEFS = 1,
+    SPIFFS   = 2,
+    FFAT     = 3,
 };
 
 struct RemoteSummary {
@@ -36,7 +44,11 @@ class StorageManager {
 
     bool        isUsingSd() const { return m_useSd; }
     bool        hasSd() const { return m_useSd; }
-    bool        hasFlash() const { return m_littleFsOk; }
+    bool        hasFlash() const { return m_flashKind != FlashFsKind::NONE; }
+    FlashFsKind flashFsKind() const { return m_flashKind; }
+    const char* flashFsName() const;
+    const String& flashPartitionLabel() const { return m_flashPartLabel; }
+    const String& flashUnavailableReason() const { return m_flashReason; }
     const char* backendTag() const { return m_useSd ? "SD" : "FL"; }
     const char* backendName() const { return m_useSd ? "microSD" : "Flash"; }
     StorageLocation defaultSaveLocation() const { return m_useSd ? StorageLocation::SD : StorageLocation::FLASH; }
@@ -83,6 +95,8 @@ class StorageManager {
                                            String&         outMsg);
 
   private:
+    bool          initFlashStorage();
+    static bool   isPartitionBlank(const esp_partition_t* part);
     fs::FS&       activeFs();
     fs::FS*       fsFor(StorageLocation loc);
     bool          ensureDirsOn(StorageLocation loc);
@@ -92,6 +106,8 @@ class StorageManager {
     uint32_t      nextSaveSeq();
     static String profileNvsKey(const String& profileKey);
 
-    bool m_littleFsOk = false;
-    bool m_useSd      = false;
+    FlashFsKind m_flashKind = FlashFsKind::NONE;
+    String      m_flashPartLabel;
+    String      m_flashReason;
+    bool        m_useSd = false;
 };

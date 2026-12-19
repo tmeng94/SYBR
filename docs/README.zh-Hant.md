@@ -44,7 +44,7 @@
 - **在 microSD 卡與內建 Flash 之間自由搬移設定檔：**
   - 單一清單同時顯示 **microSD 卡（`[SD]`）** 與 **內建 Flash（`[FL]`）** 中的所有設定檔。
   - 在設定檔清單按下 **`m`**（或於 **`Tab`** 操作選單點選 **Move to Flash / Move to microSD**），即可安全搬移設定檔並保留原本的配對紀錄。
-  - 內建 Flash 空間保護檢查：寫入 Flash 前會自動檢查剩餘空間並保留安全餘裕（特別是在 **Cardputer-Adv Launcher** 環境下更安全）。
+  - 自動偵測並安全掛載現有的 **LittleFS**、**SPIFFS** 或 **FAT** 資料分割區（不限標籤、不會覆寫 Launcher 中其他 App 的資料），並於搬移前檢查剩餘空間。
 - **機內完整管理與首尾循環選單：**
   - **重新對應按鍵（Remap Key）：** 隨時更換任一按鍵綁定的 Cardputer-Adv 實體鍵（亦可在設定檔列表按 `Tab` 離線編輯）。
   - **重新命名按鍵（Rename Button）：** 支援 **`Aa`**（Shift）與 **`Tab` / `Fn + Aa`**（**CAPS 大寫鎖定**），輕鬆輸入大小寫名稱。
@@ -181,8 +181,8 @@ pio device monitor -b 115200
 
 - **電視盒首次配對卡住（例如部分 Android TV / Fire TV）：**
   若個別電視盒在第一次配對時停住，請按一次 **`Fn + Esc`** 返回列表再重新進入，或在選單中使用 **New MAC & Unpair** 產生全新位址（同時先於電視藍牙設定中刪除舊裝置紀錄）。
-- **無法將設定檔搬移至內建 Flash：**
-  為保護內部儲存空間（特別是在 Cardputer-Adv Launcher 環境下），SYBR 會保留安全可用容量。若內建 Flash 空間不足，建議將該設定檔保留於 microSD 卡中。
+- **無法將設定檔搬移至內建 Flash（`NoFS` / `Flash FS unsupported`）：**
+  SYBR 會自動掛載可寫入的 **LittleFS**、**SPIFFS** 或 **FAT** 資料分割區並保留安全餘裕。在 **bmorcelli 的 Launcher** 下，若尚未建立資料分割區，或分割區內含未格式化的舊資料，SYBR 會顯示 `NoFS` / `Flash: None` 或 `Flash FS unsupported (kept safe)`，不會誤清其他 App 的資料。請在 Launcher 的 **PMan**（分割區管理器）建立並格式化一個小型 `SPIFFS`/`LittleFS`/`FAT` 分割區（例如 256 KB–1 MB）即可啟用內建 Flash。
 - **USB-C 無法燒錄：**
   請進入 **下載模式**：關閉電源 **OFF** -> 按住 **`G0`** -> 開啟電源 **ON** -> 放開 **`G0`** 後重新嘗試。
 - **查看詳細紀錄：**
